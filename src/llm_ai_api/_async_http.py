@@ -1,8 +1,14 @@
 """Async HTTP layer (internal): httpx.AsyncClient, SSE reading, retries.
 
 The async counterpart of `_http.BaseClient`. It is not exported; the public async API
-is `LLM.aask()` / `achat()` / `aask_stream()` / `achat_stream()`. HTTP control is duplicated in a small form
-instead of being merged with the sync client; pure helpers are imported from `_http`.
+is `LLM.aask()` / `achat()` / `aask_stream()` / `achat_stream()`.
+
+The sync and async clients share one implementation of everything that does no I/O:
+`_sansio` holds the pure helpers and state machines (retry policy, stream recorders,
+size limits), and `_http._ClientCore` holds the state, headers, event emission, retry
+bookkeeping, error construction and JSON validation. `_AsyncBaseClient` is a thin shell on
+top: the `_aopen()` request loop, `asyncio.sleep`, cache/log file I/O in a worker thread,
+and the async streams. Cancellation (`asyncio.CancelledError`) is never converted.
 
 Streams are plain classes implementing `__anext__` / `aclose` rather than async
 generators, so closing them never needs an `await` inside a generator's `finally`.
@@ -13,7 +19,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import random
 import time
 import warnings
@@ -31,7 +36,11 @@ from ._events import (
     request_id_of,
     retry_payload,
 )
-from ._http import (
+from ._http import (  # noqa: F401  (some names are kept importable from this module)
+    ChunkLogRecorder,
+    RetryMachine,
+    StreamRecorder,
+    retry_delay,
     _DEFAULT_RETRY_AFTER_MAX,
     _check_retry_after_max,
     _is_retryable_transport_error,
@@ -99,97 +108,21 @@ async def _close_quietly(it: Any) -> None:
         pass
 
 
-class _AsyncBaseClient:
-    """Async counterpart of `_http.BaseClient` (raw layer). Internal only."""
+class _AsyncBaseClient(_http._ClientCore):
+    """Async counterpart of `_http.BaseClient` (raw layer). Internal only.
 
-    provider = ""
-    default_base_url = ""
-    api_key_env = ""
-    api_key_env_fallbacks: Tuple[str, ...] = ()  # tried after `api_key_env`
-    base_url_env = ""
-    api_key_default: Optional[str] = None  # used when no key is given (local providers)
-    api_key_optional = False
-    # Declared attributes; the registry copies them from the sync class (_make_async).
-    api_format = "openai"
-    auth_header = "Authorization"
-    auth_scheme = "Bearer"
-    fixed_headers: Mapping[str, str] = {}
-    header_options: Tuple[Tuple[str, str], ...] = ()
-    supports_models = True
-    supports_audio = False
-    models_style = "openai"
-    rules_provider: Optional[str] = None
+    The declared attributes, `__init__` (same arguments as `BaseClient`; `transport` is an
+    async transport for tests), listeners, headers and retry/error bookkeeping come from
+    `_http._ClientCore`. This shell sends with `httpx.AsyncClient`, sleeps with asyncio
+    and runs cache/log file I/O in a thread.
+    """
 
-    def __init__(
-        self,
-        api_key: Optional[str] = None,
-        base_url: Optional[str] = None,
-        timeout: float = 600.0,
-        max_retries: int = 2,
-        headers: Optional[Dict[str, str]] = None,
-        *,
-        retry_read_timeout: bool = False,
-        retry_after_max: float = _DEFAULT_RETRY_AFTER_MAX,
-        lang: Optional[str] = None,
-        cache: Any = CACHE_NOT_SET,
-        log: Any = LOG_NOT_SET,
-        transport: Optional[httpx.AsyncBaseTransport] = None,
-        connection: Optional[Mapping[str, Any]] = None,
-        **header_values: Any,
-    ) -> None:
-        """Same arguments as `BaseClient`; `transport` is for tests (`httpx.MockTransport`).
+    def _make_client(self, transport: Any) -> httpx.AsyncClient:
+        return httpx.AsyncClient(**self._client_kwargs(transport))
 
-        `connection` mirrors `BaseClient`: it overrides `set_connection()` settings per key
-        and is validated but not applied to httpx when `transport` is specified.
-        """
-        self.lang = lang
-        _check_retry_after_max(retry_after_max, lang)
-        self._events = EventDispatcher()
-        self.cache = resolve_cache(cache, lang=lang)
-        self.log = resolve_log(log, lang=lang)
-        key = api_key
-        for name in (self.api_key_env,) + self.api_key_env_fallbacks:
-            key = key or os.environ.get(name)
-        key = key or self.api_key_default
-        if not key and not self.api_key_optional:
-            raise _missing_key_error(self.provider, self.api_key_env, lang)
-        self._api_key = key
-        self.base_url = (
-            base_url or (os.environ.get(self.base_url_env) if self.base_url_env else None)
-            or self.default_base_url
-        ).rstrip("/")
-        self.timeout = timeout
-        self.max_retries = max_retries
-        self.retry_read_timeout = retry_read_timeout
-        self.retry_after_max = retry_after_max
-        self.connection = resolve_connection(connection, lang=lang)
-        self._connect_timeout = self.connection["connect_timeout"]
-        self._extra_headers = dict(headers or {})
-        apply_header_options(self.header_options, header_values, self._extra_headers)
-        if transport is not None:
-            self._client = httpx.AsyncClient(
-                transport=transport,
-                timeout=httpx.Timeout(timeout, connect=self._connect_timeout),
-            )
-        else:
-            self._client = httpx.AsyncClient(
-                timeout=httpx.Timeout(timeout, connect=self._connect_timeout),
-                **build_httpx_kwargs(self.connection, lang=lang),
-            )
-
-    def add_event_listener(self, event: Optional[str], listener: Any) -> None:
-        """Same contract as ``BaseClient.add_event_listener`` (internal client)."""
-        self._events.add(event, listener, self.lang)
-
-    def remove_event_listener(self, event: Optional[str], listener: Any) -> None:
-        """Same contract as ``BaseClient.remove_event_listener`` (internal client)."""
-        self._events.remove(event, listener, self.lang)
-
-    def _emit(self, event: str, payload: Dict[str, Any]) -> None:
-        self._events.emit(event, payload)
-
-    def __repr__(self) -> str:
-        return "%s(base_url=%r)" % (type(self).__name__, _mask_url(self.base_url))
+    def _random(self) -> float:
+        # `random` is looked up here at call time so patching it in this module still works.
+        return random.random()
 
     async def aclose(self) -> None:
         """Close the internal HTTP client."""
@@ -202,16 +135,6 @@ class _AsyncBaseClient:
         await self.aclose()
 
     # --- cache and log (same as BaseClient; file I/O runs in a thread) ---------
-
-    def _cache_context(self) -> Dict[str, Any]:
-        """Client settings that can change a response for the same body (see BaseClient)."""
-        context: Dict[str, Any] = {
-            "base_url": self.base_url,
-            "headers": _merge_headers(self._extra_headers),
-        }
-        if self.fixed_headers:  # registered providers only; built-ins keep their keys
-            context["fixed_headers"] = _merge_headers(self.fixed_headers)
-        return context
 
     async def _acache_lookup(self, body: Dict[str, Any]) -> Optional[ChatResult]:
         if self.cache is None:
@@ -288,11 +211,6 @@ class _AsyncBaseClient:
             return events, False
         return _AsyncRecordedEvents(self, events, body), False
 
-    # --- implemented by subclasses ---------------------------------------------
-
-    def _auth_headers(self) -> Dict[str, str]:
-        raise NotImplementedError
-
     # --- raw layer -------------------------------------------------------------
 
     async def request(
@@ -338,25 +256,7 @@ class _AsyncBaseClient:
             method, path, body, headers, timeout, stream=False, files=files, form_data=form_data
         )
         try:
-            if len(resp.content) > _http._MAX_RESPONSE_BYTES:
-                self._emit_request_error(meta, "response_too_large")
-                raise _http._too_large(_http._MAX_RESPONSE_BYTES, self.lang)
-            try:
-                value = resp.json()
-            except ValueError as e:
-                self._emit_request_error(meta, "invalid_json_response")
-                raise LLMError(
-                    self._t("invalid_json_response", preview=resp.text[:200]),
-                    code="invalid_json_response",
-                ) from e
-            if not isinstance(value, dict):
-                # Valid JSON but not an object (array, scalar, null).
-                self._emit_request_error(meta, "invalid_json_response")
-                raise LLMError(
-                    self._t("invalid_json_response", preview=resp.text[:200]),
-                    code="invalid_json_response",
-                )
-            return value, meta
+            return self._validate_json_response(resp, meta), meta
         finally:
             await resp.aclose()
 
@@ -377,38 +277,8 @@ class _AsyncBaseClient:
 
     # --- internals -------------------------------------------------------------
 
-    def _headers(
-        self, stream: bool, extra: Optional[Dict[str, str]], multipart: bool = False
-    ) -> Dict[str, str]:
-        h = {
-            "Content-Type": "application/json",
-            "Accept": "text/event-stream" if stream else "application/json",
-            "User-Agent": _user_agent(),
-        }
-        if multipart:
-            del h["Content-Type"]  # httpx adds multipart/form-data with the boundary
-        return _merge_headers(h, self._auth_headers(), self._extra_headers, extra or {})
-
-    def _t(self, msg_id: str, **params: Any) -> str:
-        return t(msg_id, self.lang, **params)
-
-    def _hint(self, status: int, body: Any = None) -> Optional[str]:
-        if is_insufficient_credits(status, body):
-            return self._t("hint_credits")
-        if status >= 500:
-            return self._t("hint_server")
-        if status in (400, 401, 403, 404, 429):
-            return self._t("hint_%d" % status)
-        return None
-
     async def _sleep(self, seconds: float) -> None:
         await asyncio.sleep(seconds)
-
-    def _retry_delay(self, attempt: int, retry_after: Optional[str]) -> float:
-        delay = _retry_after_delay(retry_after, self.retry_after_max)
-        if delay is None:
-            delay = min(8.0, 0.5 * (2 ** attempt)) * (0.75 + random.random() / 2)
-        return delay
 
     async def _emit_retry(
         self,
@@ -420,91 +290,12 @@ class _AsyncBaseClient:
         status_code: Optional[int],
         request_id: Optional[str],
         retry_after: Optional[str] = None,
+        delay: Optional[float] = None,
     ) -> None:
-        delay = self._retry_delay(attempt, retry_after)
-        self._emit(
-            "retry",
-            retry_payload(
-                self.provider,
-                method,
-                path,
-                stream,
-                attempt,
-                self.max_retries,
-                delay,
-                reason,
-                status_code,
-                request_id,
-            ),
+        delay = self._prepare_retry(
+            method, path, stream, attempt, reason, status_code, request_id, retry_after, delay
         )
         await self._sleep(delay)
-
-    def _call_meta(
-        self,
-        method: str,
-        path: str,
-        stream: bool,
-        started: float,
-        attempt: int,
-        resp: Optional[httpx.Response],
-    ) -> _CallMeta:
-        return _CallMeta(
-            method=method,
-            path=path,
-            stream=stream,
-            started=started,
-            request_id=None if resp is None else request_id_of(resp.headers),
-            retries=attempt,
-            status_code=None if resp is None else resp.status_code,
-            latency=time.monotonic() - started,
-        )
-
-    def _emit_request_error(self, meta: _CallMeta, code: str) -> None:
-        self._emit(
-            "request_error",
-            {
-                "provider": self.provider,
-                "method": meta.method,
-                "path": meta.path,
-                "stream": meta.stream,
-                "attempt": meta.retries,
-                "retries": meta.retries,
-                "status_code": meta.status_code,
-                "request_id": meta.request_id,
-                "latency": meta.latency,
-                "code": code,
-            },
-        )
-
-    def _emit_connection_error(
-        self,
-        exc: BaseException,
-        *,
-        method: str,
-        path: str,
-        stream: bool,
-        attempt: int,
-        request_id: Optional[str],
-        status_code: Optional[int],
-        latency: float,
-        code: str,
-    ) -> None:
-        self._emit(
-            "connection_error",
-            {
-                "provider": self.provider,
-                "method": method,
-                "path": path,
-                "stream": stream,
-                "attempt": attempt,
-                "retries": attempt,
-                "status_code": status_code,
-                "request_id": request_id,
-                "latency": latency,
-                "code": code,
-                "reason": _transport_reason(exc),
-            },
-        )
 
     async def _aopen(
         self,
@@ -537,6 +328,7 @@ class _AsyncBaseClient:
             kwargs["files"] = files or {}
         started = time.monotonic()
         attempt = 0
+        machine = self._retry_machine()
         while True:
             try:
                 req = self._client.build_request(
@@ -571,13 +363,16 @@ class _AsyncBaseClient:
             except httpx.RequestError as e:
                 if resp is not None:
                     await resp.aclose()
-                if attempt < self.max_retries and _is_retryable_transport_error(
-                    e, self.retry_read_timeout
-                ):
+                decision = machine.on_transport_error(
+                    _is_retryable_transport_error(e, self.retry_read_timeout),
+                    _transport_reason(e),
+                )
+                if decision is not None:
                     await self._emit_retry(
-                        method, path, stream, attempt, _transport_reason(e), None, None
+                        method, path, stream, decision.attempt, decision.reason, None, None,
+                        delay=decision.delay,
                     )
-                    attempt += 1
+                    attempt = machine.attempt
                     continue
                 latency = time.monotonic() - started
                 if isinstance(e, httpx.TimeoutException):
@@ -634,15 +429,19 @@ class _AsyncBaseClient:
                     },
                 )
                 return resp, meta
-            if _should_retry_status(resp.status_code, error_body(resp)) and attempt < self.max_retries:
+            decision = machine.on_status(
+                resp.status_code, error_body(resp), resp.headers.get("retry-after")
+            )
+            if decision is not None:
                 retry_after = resp.headers.get("retry-after")
                 status_code = resp.status_code
                 request_id = request_id_of(resp.headers)
                 await resp.aclose()
                 await self._emit_retry(
-                    method, path, stream, attempt, "status", status_code, request_id, retry_after
+                    method, path, stream, decision.attempt, decision.reason, status_code,
+                    request_id, retry_after, delay=decision.delay,
                 )
-                attempt += 1
+                attempt = machine.attempt
                 continue
             try:
                 err_status = self._make_error(resp)
@@ -665,24 +464,6 @@ class _AsyncBaseClient:
                 raise err_status
             finally:
                 await resp.aclose()
-
-    def _make_error(self, resp: httpx.Response) -> APIStatusError:
-        body = error_body(resp)
-        msg = error_message(body)
-        message = self._t("api_error", provider=self.provider, status=resp.status_code)
-        if msg:
-            message += ": " + msg  # the API's own message is not translated
-        hint = self._hint(resp.status_code, body)
-        if hint:
-            message += "\n" + hint
-        return status_error_class(resp.status_code, body)(
-            message,
-            status_code=resp.status_code,
-            body=body,
-            provider=self.provider,
-            request_id=request_id_of(resp.headers),
-            headers=dict(resp.headers),
-        )
 
 
 # The loop keeps only weak references to tasks; hold finalizer closes until they finish.
@@ -887,7 +668,7 @@ class _AsyncRecordedEvents:
         self._client = client
         self._events = events
         self._body = body
-        self._recorded: List[Dict[str, Any]] = []
+        self._recorder = StreamRecorder(_http._STREAM_BUFFER_LIMIT)
         self._stored = False
         self.request_id = getattr(events, "request_id", None)
         self.retries = getattr(events, "retries", 0) or 0
@@ -895,8 +676,19 @@ class _AsyncRecordedEvents:
         self.method = getattr(events, "method", None)
         self.path = getattr(events, "path", None)
         self.status_code = getattr(events, "status_code", None)
-        self._size = 0
-        self._recording = True
+
+    # Compatibility views of the recorder state (tests and debugging read these).
+    @property
+    def _recorded(self) -> List[Dict[str, Any]]:
+        return self._recorder._recorded
+
+    @property
+    def _recording(self) -> bool:
+        return self._recorder.recording
+
+    @property
+    def _size(self) -> int:
+        return self._recorder._size
 
     def __aiter__(self) -> "_AsyncRecordedEvents":
         return self
@@ -905,11 +697,9 @@ class _AsyncRecordedEvents:
         if self._stored:
             return
         self._stored = True
-        stored = ChatResult("", None, None, None, {"events": self._recorded})
-        stored.request_id = self.request_id
-        stored.retries = self.retries
-        stored.latency = None if self.started is None else time.monotonic() - self.started
-        await self._client._acache_store(self._body, stored)
+        stored = self._recorder.finish(self.started, self.request_id, self.retries)
+        if stored is not None:
+            await self._client._acache_store(self._body, stored)
 
     async def __anext__(self) -> SSEEvent:
         try:
@@ -919,15 +709,8 @@ class _AsyncRecordedEvents:
         except BaseException:
             await _close_quietly(self._events)
             raise
-        if self._recording:
-            item = {"event": ev.event, "data": ev.data}
-            self._size += _http._stream_item_size(item)
-            if self._size > _http._STREAM_BUFFER_LIMIT:
-                self._recorded.clear()
-                self._recording = False
-            else:
-                self._recorded.append(item)
-        if self._recording and _is_terminal_event(ev):
+        terminal = self._recorder.observe(ev)
+        if self._recorder.recording and terminal:
             await self._store()
         return ev
 
@@ -1045,13 +828,19 @@ class _AsyncLoggedChunks:
         self._chunks = chunks
         self._body = body
         self._cached = cached
-        self._texts: List[str] = []
-        self._raws: List[Any] = []
+        self._recorder = ChunkLogRecorder(_http._STREAM_BUFFER_LIMIT)
         self._done = False
         self.request_id = getattr(chunks, "request_id", None)
         self.retries = getattr(chunks, "retries", 0) or 0
-        self._size = 0
-        self._recording = True
+
+    # Compatibility views of the recorder state (tests and debugging read these).
+    @property
+    def _texts(self) -> List[str]:
+        return self._recorder._texts
+
+    @property
+    def _raws(self) -> List[Any]:
+        return self._recorder._raws
 
     def __aiter__(self) -> "_AsyncLoggedChunks":
         return self
@@ -1068,28 +857,16 @@ class _AsyncLoggedChunks:
             chunk = await self._chunks.__anext__()
         except StopAsyncIteration:
             self._done = True
-            response = (
-                {"text": "".join(self._texts), "chunks": self._raws}
-                if self._recording else
-                {"text": None, "chunks": None, "truncated": True}
-            )
             await self._client._alog_call(
-                self._body, response, stream=True, cached=self._cached,
+                self._body, self._recorder.response(), stream=True, cached=self._cached,
             )
             raise
         except BaseException:
             self._done = True
             await _close_quietly(self._chunks)
             raise
-        if self._client.log is not None and self._recording:
-            self._size += _http._stream_item_size([chunk.text or "", chunk.raw])
-            if self._size > _http._STREAM_BUFFER_LIMIT:
-                self._texts.clear()
-                self._raws.clear()
-                self._recording = False
-            else:
-                self._texts.append(chunk.text or "")
-                self._raws.append(chunk.raw)
+        if self._client.log is not None:
+            self._recorder.observe(chunk)
         return chunk
 
     async def aclose(self) -> None:

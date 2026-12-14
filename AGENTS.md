@@ -82,8 +82,9 @@ llm-ai-api-python/
 │       ├── __init__.py      # 公開 API の re-export、__version__
 │       ├── py.typed
 │       ├── _events.py       # リクエストのライフサイクルイベント（内部）。add_event_listener の実装
-│       ├── _http.py         # httpx による送受信、SSE パーサー、リトライ
-│       ├── _async_http.py   # 非同期版の送受信・SSE・リトライ（内部専用、httpx.AsyncClient）
+│       ├── _sansio.py       # Sans-I/O の核（内部）: 純粋関数・定数、RetryMachine、StreamRecorder / ChunkLogRecorder。通信・sleep・ファイル操作をしない
+│       ├── _http.py         # httpx による送受信、SSE パーサー。同期・非同期で共有する _ClientCore（状態・ヘッダー・イベント・リトライの記録・エラー生成・JSON 検証）と、同期の殻 BaseClient。_sansio の名前を再エクスポートする
+│       ├── _async_http.py   # 非同期の殻 _AsyncBaseClient（_ClientCore を継承。httpx.AsyncClient、asyncio.sleep、to_thread のキャッシュ・ログ、非同期ストリーム。内部専用）
 │       ├── _async_clients.py # 非同期の基底クライアント（OpenAI 互換 / Anthropic）と本文生成・パースの共有（内部専用、LLM の a* メソッドが使う）
 │       ├── _providers.py    # プロバイダーのレジストリ（内部）と公開 register_provider()。非同期クラスの自動生成 _make_async
 │       ├── errors.py        # 例外クラス
@@ -143,6 +144,7 @@ llm-ai-api-python/
 │   ├── test_transcribe.py    # transcribe() / atranscribe() と生レイヤーの multipart（#58）
 │   ├── test_hardening.py     # キャッシュのファイル権限・WAL・サイズ上限・一括 XOR（#33）
 │   ├── test_contract_replay.py # HTTP 応答記録の同期・非同期再生（#127）
+│   ├── test_sansio.py        # sans-I/O 核（RetryMachine・記録クラス）の単体テスト（#137）
 │   ├── fixtures/           # 出典付きのマスク済み HTTP 応答記録
 │   └── test_live.py         # 実 API を叩くテスト（環境変数で有効化）
 ├── docs/
@@ -508,13 +510,13 @@ m.remove_event_listener("retry", on_event)       # 同じ event と同一の関�
 - 例外の変換: `httpx.TimeoutException` → `APITimeoutError`、その他の `httpx.RequestError`（`TransportError` や `DecodingError` など）→ `APIConnectionError`（リトライするかどうかは下の「リトライ」の分類による）。リクエスト組み立て時の `httpx.InvalidURL` → `LLMConfigError`（`code="invalid_url"`、URL は `_mask_url()` でマスクして表示）。httpx の例外をそのまま外に出さない。
 - リトライ（自前で実装する。#26）:
   - 生成のリクエストは冪等ではない。送信後に失敗したリクエストをリトライすると、サーバーが処理を始めていた場合に二重課金になる。このため、リトライするのは「サーバーに届いていないことが確実な失敗」と「サーバーが応答したステータス」だけにする。
-  - HTTP ステータス: 408, 409, 429, 500 以上はリトライする（サーバーが応答しているので曖昧さがない）。ただしクレジット・課金・クォータ不足（`InsufficientCreditsError`。OpenAI の 429 `insufficient_quota` や支出・利用上限、Anthropic の `enforced_spend_limit_reached`、Google Interactions API の `quota_exceeded` を含む）はリトライしない。Google の 429 `RESOURCE_EXHAUSTED` は一時的なレート制限でも返るため、`RateLimitError` のままリトライする。同期・非同期ともリトライ待機の前にエラー応答を閉じる。判定は `_http._should_retry_status()` に集約し、同期・非同期で共用する。
+  - HTTP ステータス: 408, 409, 429, 500 以上はリトライする（サーバーが応答しているので曖昧さがない）。ただしクレジット・課金・クォータ不足（`InsufficientCreditsError`。OpenAI の 429 `insufficient_quota` や支出・利用上限、Anthropic の `enforced_spend_limit_reached`、Google Interactions API の `quota_exceeded` を含む）はリトライしない。Google の 429 `RESOURCE_EXHAUSTED` は一時的なレート制限でも返るため、`RateLimitError` のままリトライする。同期・非同期ともリトライ待機の前にエラー応答を閉じる。判定は `_sansio._should_retry_status()`（`_http` からも import 可）に集約し、`RetryMachine` 経由で同期・非同期で共用する。
   - 通信エラー（既定）: 接続段階の失敗 `httpx.ConnectError` / `httpx.ConnectTimeout` / `httpx.PoolTimeout` だけをリトライする。それ以外（`ReadTimeout`, `WriteTimeout`, `ReadError`, `WriteError`, `RemoteProtocolError`, `DecodingError` など）はリトライせず、すぐに `APITimeoutError`（タイムアウト）/ `APIConnectionError` に変換して送出する。
   - `retry_read_timeout=True`（クライアント／`llm()` の引数、`set_config()`）のときだけ、`httpx.ReadTimeout` もリトライする。その他の送信後の失敗は、これを有効にしてもリトライしない。
-  - 判定は `_http._is_retryable_transport_error()` に集約し、同期・非同期で共用する。
+  - 判定は `_sansio._is_retryable_transport_error()`（`_http` からも import 可）に集約し、同期・非同期で共用する。
   - 既定 2 回（`max_retries`）。指数バックオフ（0.5 秒起点、上限 8 秒、ジッターあり）。
   - `retry-after` は秒数または HTTP 日時を受け付け、待機時間の上限は `retry_after_max`（既定 60 秒）。不正な値、NaN、無限大、負の秒数、過去の日時は無視して通常のバックオフを使う。同期・非同期で共通とする。
-  - `retry_after_max` は 0 以上の有限の数に限る。負の値・NaN・無限大（数でない値も）は、同期・非同期クライアントの生成時と `LLM.set_config()` で `LLMConfigError`（`code="invalid_option"`）にする（判定は `_http._check_retry_after_max()`）。`set_config()` は検証してから適用するので、不正な値では何も変えない。そのまま `sleep()` に渡ると `ValueError` が漏れるため。
+  - `retry_after_max` は 0 以上の有限の数に限る。負の値・NaN・無限大（数でない値も）は、同期・非同期クライアントの生成時と `LLM.set_config()` で `LLMConfigError`（`code="invalid_option"`）にする（判定は `_sansio._check_retry_after_max()`、`_http` からも import 可）。`set_config()` は検証してから適用するので、不正な値では何も変えない。そのまま `sleep()` に渡ると `ValueError` が漏れるため。
   - `max_retries` は検証しない。ループは `attempt < max_retries` で判定するので、負の値は `0`（リトライしない）と同じに動く。
   - ストリーミングは、レスポンスを読み始めた後はリトライしない。
 - サイズの安全弁: 非ストリーム応答と HTTP エラー応答（ストリーム開始時も含む）は、同期・非同期とも解凍後のボディを逐次読み、`_MAX_RESPONSE_BYTES`（64 MiB）を超えるとレスポンスを閉じて `LLMError`（`code="response_too_large"`）を送出する。`Content-Length` が上限を超える場合は読み取り前に拒否する。SSE の 1 行は改行なしの解凍済みバイトと UTF-8 換算の両方を `_MAX_SSE_LINE_BYTES`（16 MiB）に制限し、行の組み立て中にも検査する。1 イベントの保持する event 名と data（data 行間の改行を含む）の UTF-8 合計も `_MAX_SSE_EVENT_BYTES`（16 MiB）に制限する。超過時はレスポンスを閉じ、同じエラーと `request_error` を出す。ストリーム全体の長さには上限を設けない。

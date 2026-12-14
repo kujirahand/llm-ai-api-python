@@ -1,20 +1,55 @@
 """httpx による送受信、SSE パーサー、リトライ。
 
 httpx の例外は、ここで自前の例外に変換して外に出さない。
+
+Layout: pure helpers and state machines live in `_sansio`. `_ClientCore` holds the
+state and I/O-free behaviour shared by the sync client (`BaseClient`, here) and the
+async one (`_AsyncBaseClient`, in `_async_http.py`); each of those is a thin shell that
+only performs the I/O (`_open` / `_aopen`, sleeping, streams, closing).
 """
 
 from __future__ import annotations
 
 import json
-import math
 import os
 import random
 import time
-import urllib.parse
-from email.utils import parsedate_to_datetime
 from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Tuple
 
 import httpx
+
+# Pure helpers, constants and state machines live in `_sansio`; every name that used to
+# be defined here is re-exported so existing imports keep working.
+from ._sansio import (  # noqa: F401
+    _CONNECT_STAGE_ERRORS,
+    _DEFAULT_RETRY_AFTER_MAX,
+    _MAX_RESPONSE_BYTES,
+    _MAX_SSE_EVENT_BYTES,
+    _MAX_SSE_LINE_BYTES,
+    _RETRY_STATUS,
+    _STREAM_BUFFER_LIMIT,
+    ChunkLogRecorder,
+    RetryDecision,
+    RetryMachine,
+    StreamRecorder,
+    _StreamAccumulator,
+    _check_retry_after_max,
+    _is_retryable_transport_error,
+    _is_terminal_event,
+    _mask_url,
+    _merge_headers,
+    _missing_key_error,
+    _retry_after_delay,
+    _should_retry_status,
+    _stream_item_size,
+    _too_large,
+    _transport_reason,
+    _user_agent,
+    apply_header_options,
+    build_auth_header,
+    error_message,
+    retry_delay,
+)
 
 from .cache import CACHE_NOT_SET, SQLiteCache, cache_key, resolve_cache
 from ._connection import build_httpx_kwargs, resolve_connection
@@ -41,98 +76,12 @@ from .errors import (
 from .lang import t
 from .types import ChatChunk, ChatResult, SSEEvent, Usage
 
-_RETRY_STATUS = {408, 409, 429}
-_DEFAULT_RETRY_AFTER_MAX = 60.0
-# Independent budgets for cache events and log chunks.
-_STREAM_BUFFER_LIMIT = 16 * 1024 * 1024
-
-
-def _stream_item_size(value: Any) -> int:
-    try:
-        return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
-    except UnicodeEncodeError:
-        return len(json.dumps(value, ensure_ascii=True).encode("utf-8"))
-
-
-_MAX_RESPONSE_BYTES = 64 * 1024 * 1024  # largest non-stream response body that is accepted
-_MAX_SSE_LINE_BYTES = 16 * 1024 * 1024  # longest single SSE line that is accepted
-_MAX_SSE_EVENT_BYTES = 16 * 1024 * 1024  # retained event name and data
-
-# Transport errors raised before the request reached the server: always safe to retry.
-_CONNECT_STAGE_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
-
-
-def _transport_reason(exc: BaseException) -> str:
-    """Short reason tag for a transport failure. Not a translated message."""
-    if isinstance(exc, httpx.ReadTimeout):
-        return "read_timeout"
-    if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
-        return "connect"
-    if isinstance(exc, httpx.TimeoutException):
-        return "timeout"
-    return "transport"
-
-
-def _is_retryable_transport_error(exc: Exception, retry_read_timeout: bool) -> bool:
-    """Whether a transport error may be retried without risking a duplicate request.
-
-    Generation requests are not idempotent, so by default only connection-stage
-    failures (the request provably never reached the server) are retried. A read
-    timeout is retried only when `retry_read_timeout` is on; other errors after the
-    request was sent (write errors, read errors, protocol errors, ...) never are.
-    """
-    if isinstance(exc, _CONNECT_STAGE_ERRORS):
-        return True
-    return retry_read_timeout and isinstance(exc, httpx.ReadTimeout)
-
-
-def _check_retry_after_max(value: Any, lang: Optional[str]) -> float:
-    """Validate `retry_after_max` at configuration time: a finite number >= 0.
-
-    A negative or NaN cap would otherwise reach `time.sleep()` / `asyncio.sleep()` on
-    the first `retry-after` response and fail there instead of at setup.
-    """
-    try:
-        ok = math.isfinite(value) and value >= 0
-    except TypeError:
-        ok = False
-    if not ok:
-        raise LLMConfigError(
-            t("invalid_option", lang, name="retry_after_max", value=value),
-            code="invalid_option",
-        )
-    return value
-
-
-def _retry_after_delay(retry_after: Optional[str], cap: float) -> Optional[float]:
-    """Parse seconds or an HTTP date, returning None for invalid delays."""
-    if not retry_after:
-        return None
-    try:
-        delay = float(retry_after)
-    except ValueError:
-        try:
-            date = parsedate_to_datetime(retry_after)
-            if date.tzinfo is None:
-                return None
-            delay = date.timestamp() - time.time()
-        except (ValueError, TypeError, OverflowError, OSError):
-            return None
-    if not math.isfinite(delay) or delay < 0:
-        return None
-    return min(delay, cap)
-
-
 def _declared_too_large(resp: httpx.Response) -> bool:
     """True if the Content-Length header parses to an int over the response cap."""
     try:
         return int(resp.headers.get("content-length", "")) > _MAX_RESPONSE_BYTES
     except ValueError:
         return False
-
-
-def _too_large(limit: int, lang: Optional[str]) -> LLMError:
-    return LLMError(t("response_too_large", lang, limit=limit), code="response_too_large")
 
 
 class _ResponseBuffer:
@@ -260,174 +209,12 @@ def iter_sse(lines: Iterable[str], lang: Optional[str] = None) -> Iterator[SSEEv
         yield ev
 
 
-def _is_terminal_event(ev: SSEEvent) -> bool:
-    """Whether `ev` successfully ends a stream, as the provider parsers see it.
-
-    `[DONE]` (OpenAI style) is unambiguous. For Anthropic the parser decides by
-    the payload's `type`, falling back to the event name: a stream can end with
-    `data: {"type": "message_stop"}` and no `event:` line at all, while a
-    `message_stop` event whose payload is invalid JSON or an error is a failure,
-    not a successful end. Only a successful end may mark a recorded stream as
-    complete (a failed stream is never stored in the cache).
-    """
-    if ev.data.strip() == "[DONE]":  # the OpenAI-style parser strips too
-        return True
-    if not ev.data:
-        # No payload: the parser falls back to the event name.
-        return ev.event == "message_stop"
-    try:
-        raw = ev.json()
-    except LLMError:
-        return False
-    if not isinstance(raw, dict):
-        return False
-    return (raw.get("type") or ev.event) == "message_stop"
-
-
-def _mask_url(url: str) -> str:
-    """Return `url` safe for display: userinfo becomes `***`, query and fragment are dropped.
-
-    The API key is never part of the URL; this protects credentials a user may have
-    embedded in a custom base URL. If the URL cannot be parsed, returns `"***"`.
-    """
-    try:
-        parts = urllib.parse.urlsplit(url)
-        netloc = parts.netloc
-        if "@" in netloc:
-            netloc = "***@" + netloc.rpartition("@")[2]
-        return urllib.parse.urlunsplit((parts.scheme, netloc, parts.path, "", ""))
-    except ValueError:
-        return "***"
-
-
-def _user_agent() -> str:
-    from . import __version__
-
-    return "llm-ai-api-python/" + __version__
-
-
 def error_body(resp: httpx.Response) -> Any:
     """Parse an already-buffered error response: JSON if possible, otherwise text."""
     try:
         return resp.json()
     except ValueError:
         return resp.text
-
-
-def _should_retry_status(status_code: int, body: Any = None) -> bool:
-    """Return True when this HTTP status should be retried, unless it is a credit error."""
-    if not (status_code in _RETRY_STATUS or status_code >= 500):
-        return False
-    return not is_insufficient_credits(status_code, body)
-
-
-def error_message(body: Any) -> Optional[str]:
-    if isinstance(body, dict):
-        err = body.get("error")
-        if isinstance(err, dict):
-            msg = err.get("message")
-            if isinstance(msg, str):
-                return msg
-        if isinstance(err, str):
-            return err
-        msg = body.get("message")
-        if isinstance(msg, str):
-            return msg
-    elif isinstance(body, str) and body:
-        return body
-    return None
-
-
-class _StreamAccumulator:
-    """Collect the chunks of one stream into a `ChatResult` (internal).
-
-    Subclasses (one per API format) implement `_observe()` and `_usage()`.
-    `build()` returns None until `complete()` is called at the terminal event,
-    so a stream that failed or was closed early never produces a result.
-
-    Retained text and event JSON are capped at `max_retained_bytes` (UTF-8 bytes, events
-    measured as `json.dumps(..., ensure_ascii=False)` output with its default separators).
-    Past the cap nothing more is kept and `build()` returns
-    None, since a partial result would pass for the whole response. Delivery of the
-    chunks themselves is not affected.
-    """
-
-    max_retained_bytes = 16 * 1024 * 1024
-
-    def __init__(self) -> None:
-        self._retained = 0
-        self._overflow = False
-        self._texts: List[str] = []
-        self._events: List[Dict[str, Any]] = []
-        self.model: Optional[str] = None
-        self.stop_reason: Optional[str] = None
-        self._latency: Optional[float] = None
-        self._completed = False
-        self._built: Optional[ChatResult] = None
-
-    def add(self, chunk: ChatChunk) -> None:
-        """Take in one chunk (text and raw event JSON)."""
-        if self._overflow:
-            return
-        text = chunk.text or ""
-        if not self._reserve(len(text.encode("utf-8"))):
-            return
-        self._texts.append(text)
-        self.add_event(chunk.raw)
-
-    def add_event(self, raw: Dict[str, Any]) -> None:
-        """Record one stream event that produced no chunk (for example a ping)."""
-        if self._overflow:
-            return
-        try:
-            size = len(json.dumps(raw, ensure_ascii=False).encode("utf-8"))
-        except (TypeError, ValueError):
-            size = 0
-        if not self._reserve(size):
-            return
-        self._events.append(raw)
-        self._observe(raw)
-
-    def _reserve(self, size: int) -> bool:
-        """Count `size` retained bytes; past the cap, drop everything and stop collecting."""
-        self._retained += size
-        if self._retained > self.max_retained_bytes:
-            self._overflow = True
-            self._texts = []
-            self._events = []
-            return False
-        return True
-
-    def complete(self, started: Optional[float] = None) -> None:
-        """Record the terminal event. `started` (monotonic) gives the latency, if known."""
-        if self._completed:
-            return
-        self._completed = True
-        if started is not None:
-            self._latency = time.monotonic() - started
-
-    def build(self, request_id: Optional[str], retries: int) -> Optional[ChatResult]:
-        """Return the `ChatResult` once complete (the same object every time), else None."""
-        if not self._completed or self._overflow:
-            return None
-        if self._built is None:
-            self._built = ChatResult(
-                text="".join(self._texts),
-                model=self.model,
-                stop_reason=self.stop_reason,
-                usage=self._usage(),
-                raw={"events": self._events},
-                request_id=request_id,
-                latency=self._latency,
-                retries=retries,
-            )
-        return self._built
-
-    def _observe(self, raw: Dict[str, Any]) -> None:
-        raise NotImplementedError
-
-    def _usage(self) -> Optional[Usage]:
-        raise NotImplementedError
 
 
 class _TaggedIter:
@@ -514,49 +301,15 @@ class _ReplayEvents:
         pass
 
 
-def _merge_headers(*groups: Dict[str, str]) -> Dict[str, str]:
-    """Merge header names case-insensitively, with later values winning."""
-    return {name.lower(): value for group in groups for name, value in group.items()}
+class _ClientCore:
+    """State and I/O-free behaviour shared by the sync and async raw clients (internal).
 
-
-def _missing_key_error(provider: str, env: str, lang: Optional[str]) -> LLMConfigError:
-    """The error for a required API key that is nowhere to be found (sync and async)."""
-    if not env:  # a registered provider without api_key_env
-        return LLMConfigError(
-            t("missing_api_key_no_env", lang, provider=provider), code="missing_api_key"
-        )
-    return LLMConfigError(
-        t("missing_api_key", lang, provider=provider, env=env), code="missing_api_key"
-    )
-
-
-def apply_header_options(
-    options: Tuple[Tuple[str, str], ...], values: Dict[str, Any], headers: Dict[str, str]
-) -> None:
-    """Turn declared constructor options (e.g. `app_url`) into headers.
-
-    An unknown option raises `TypeError` like any unexpected keyword argument. A header
-    the caller already passed (any letter case) is kept.
+    Holds the declared class attributes, the common initialisation, event listeners,
+    header building, retry bookkeeping, error construction and response validation.
+    The shells (`BaseClient` here, `_AsyncBaseClient` in `_async_http.py`) only add the
+    parts that really send, sleep or close: `_make_client()`, `_open()` / `_aopen()`,
+    `_sleep()` and the streams.
     """
-    known = dict(options)
-    for name in values:
-        if name not in known:
-            raise TypeError("__init__() got an unexpected keyword argument %r" % name)
-    for name, header in options:
-        value = values.get(name)
-        if value and not any(k.lower() == header.lower() for k in headers):
-            headers[header] = value
-
-
-def build_auth_header(header: str, scheme: str, key: Optional[str]) -> Dict[str, str]:
-    """`{header: "<scheme> <key>"}`, or the bare key when `scheme` is empty; `{}` without a key."""
-    if not key:
-        return {}
-    return {header: "%s %s" % (scheme, key) if scheme else key}
-
-
-class BaseClient:
-    """Shared raw HTTP layer for the provider clients."""
 
     provider = ""
     default_base_url = ""
@@ -591,7 +344,7 @@ class BaseClient:
         lang: Optional[str] = None,
         cache: Any = CACHE_NOT_SET,
         log: Any = LOG_NOT_SET,
-        transport: Optional[httpx.BaseTransport] = None,
+        transport: Any = None,
         connection: Optional[Mapping[str, Any]] = None,
         **header_values: Any,
     ) -> None:
@@ -608,7 +361,7 @@ class BaseClient:
         `log` は chat() の入出力ログ（True / パス / ログオブジェクト / False / None。
         未指定なら `set_log()` のグローバル設定に従う）。
 
-        `transport` はテスト用（`httpx.MockTransport` を渡す）。
+        `transport` はテスト用（`httpx.MockTransport` を渡す。非同期版は非同期の transport）。
 
         `connection` は接続設定の dict（`set_connection()` の全体設定をキー単位で上書きする。
         `transport` 指定時は検証のみで httpx には適用しない）。
@@ -637,16 +390,18 @@ class BaseClient:
         self._connect_timeout = self.connection["connect_timeout"]
         self._extra_headers = dict(headers or {})
         apply_header_options(self.header_options, header_values, self._extra_headers)
+        self._client = self._make_client(transport)
+
+    def _make_client(self, transport: Any) -> Any:
+        """Create the httpx client (`httpx.Client` or `httpx.AsyncClient`) for this shell."""
+        raise NotImplementedError
+
+    def _client_kwargs(self, transport: Any) -> Dict[str, Any]:
+        """Keyword arguments for the httpx client; a test transport skips the connection settings."""
+        timeout = httpx.Timeout(self.timeout, connect=self._connect_timeout)
         if transport is not None:
-            self._client = httpx.Client(
-                transport=transport,
-                timeout=httpx.Timeout(timeout, connect=self._connect_timeout),
-            )
-        else:
-            self._client = httpx.Client(
-                timeout=httpx.Timeout(timeout, connect=self._connect_timeout),
-                **build_httpx_kwargs(self.connection, lang=lang),
-            )
+            return {"transport": transport, "timeout": timeout}
+        return {"timeout": timeout, **build_httpx_kwargs(self.connection, lang=self.lang)}
 
     def add_event_listener(self, event: Optional[str], listener: Any) -> None:
         """Register ``listener`` for ``event``, or for every event when ``event`` is None.
@@ -679,10 +434,6 @@ class BaseClient:
     def __repr__(self) -> str:
         return "%s(base_url=%r)" % (type(self).__name__, _mask_url(self.base_url))
 
-    def close(self) -> None:
-        """内部の HTTP クライアントを閉じる。"""
-        self._client.close()
-
     def _cache_context(self) -> Dict[str, Any]:
         """Return the client settings that can change a response for the same body.
 
@@ -699,253 +450,6 @@ class BaseClient:
             context["fixed_headers"] = _merge_headers(self.fixed_headers)
         return context
 
-    def _cache_lookup(self, body: Dict[str, Any]) -> Optional[ChatResult]:
-        """Return the cached result for this request body, or None (miss or cache failure)."""
-        if self.cache is None:
-            return None
-        try:
-            key = cache_key(self.provider, body, self._cache_context(), self._api_key)
-            if isinstance(self.cache, SQLiteCache):
-                return self.cache.get(key, secret=self._api_key)
-            return self.cache.get(key)
-        except Exception as exc:
-            report_io_error(self, self.cache, "cache", "lookup", exc)
-            return None
-
-    def _cache_store(self, body: Dict[str, Any], result: ChatResult) -> None:
-        """Store a result in the cache, ignoring cache failures."""
-        if self.cache is None:
-            return
-        try:
-            key = cache_key(self.provider, body, self._cache_context(), self._api_key)
-            if isinstance(self.cache, SQLiteCache):
-                self.cache.put(key, self.provider, result, secret=self._api_key)
-            else:
-                self.cache.put(key, self.provider, result)
-        except Exception as exc:
-            report_io_error(self, self.cache, "cache", "store", exc)
-
-    def _lookup_chat_cache(self, body: Dict[str, Any]) -> Optional[ChatResult]:
-        """Return a cached chat result and emit ``cache_hit``, or None on a miss."""
-        cached = self._cache_lookup(body)
-        if cached is None:
-            return None
-        self._emit("cache_hit", cache_hit_payload(self.provider, False, body.get("model"), cached))
-        return cached
-
-    def _log_call(
-        self, body: Dict[str, Any], response: Any, *, stream: bool = False, cached: bool = False
-    ) -> None:
-        """Write one record to the log, ignoring log failures."""
-        if self.log is None:
-            return
-        try:
-            self.log.write(
-                self.provider, body.get("model"), body, response, stream=stream, cached=cached
-            )
-        except Exception as exc:
-            report_io_error(self, self.log, "log", "write", exc)
-
-    def _log_chunks(
-        self, body: Dict[str, Any], chunks: Iterator[ChatChunk], cached: bool
-    ) -> Iterator[ChatChunk]:
-        """Pass chunks through and log the whole stream once it has been read to the end."""
-        if self.log is None:
-            yield from chunks
-            return
-        texts: list = []
-        raws: list = []
-        size = 0
-        recording = True
-        for chunk in chunks:
-            if recording:
-                size += _stream_item_size([chunk.text or "", chunk.raw])
-                if size > _STREAM_BUFFER_LIMIT:
-                    texts.clear()
-                    raws.clear()
-                    recording = False
-                else:
-                    texts.append(chunk.text or "")
-                    raws.append(chunk.raw)
-            yield chunk
-        response = ({"text": "".join(texts), "chunks": raws} if recording else
-                    {"text": None, "chunks": None, "truncated": True})
-        self._log_call(body, response, stream=True, cached=cached)
-
-    def _stream_events(
-        self, path: str, body: Dict[str, Any], timeout: Optional[float] = None
-    ) -> Tuple[Iterator[SSEEvent], bool]:
-        """`request_stream()` with the response cache: replay a hit, record a miss.
-
-        A stream is stored only when it was read to the end (or up to its terminal event),
-        as a `ChatResult` whose `raw["events"]` holds the SSE events.
-        Returns the events and whether they were replayed from the cache.
-        The iterator exposes `request_id` and `retries` (and `started` for a live stream).
-        """
-        cached = self._cache_lookup(body)
-        if cached is not None and isinstance(cached.raw.get("events"), list):
-            replay = [SSEEvent(e.get("event"), e.get("data", "")) for e in cached.raw["events"]]
-            self._emit(
-                "cache_hit", cache_hit_payload(self.provider, True, body.get("model"), cached)
-            )
-            return _ReplayEvents(replay, cached.request_id, cached.retries), True
-        events = self.request_stream(path, body, timeout=timeout)
-        if self.cache is None:
-            return events, False
-        recorded = self._record_events(events, body)
-        return (
-            _TaggedIter(
-                recorded,
-                request_id=events.request_id,
-                retries=events.retries,
-                started=events.started,
-                method=events.method,
-                path=events.path,
-                status_code=events.status_code,
-            ),
-            False,
-        )
-
-    def _record_events(self, events: "_EventStream", body: Dict[str, Any]) -> Iterator[SSEEvent]:
-        # Parsers stop at the terminal event and close this generator early, so only
-        # a terminal event marks the stream complete. EOF without one (a cut-off
-        # stream), errors and early stops are not stored.
-        recorded: list = []
-        complete = False
-        size = 0
-        recording = True
-        try:
-            for ev in events:
-                if recording:
-                    item = {"event": ev.event, "data": ev.data}
-                    size += _stream_item_size(item)
-                    if size > _STREAM_BUFFER_LIMIT:
-                        recorded.clear()
-                        recording = False
-                    else:
-                        recorded.append(item)
-                if _is_terminal_event(ev):
-                    complete = True
-                yield ev
-        finally:
-            # Close even when the caller stops early, so the response is released now.
-            started = events.started
-            latency = time.monotonic() - started
-            close = getattr(events, "close", None)
-            if close is not None:
-                close()
-            if complete and recording:
-                stored = ChatResult("", None, None, None, {"events": recorded})
-                stored.request_id = events.request_id
-                stored.retries = events.retries
-                stored.latency = latency
-                self._cache_store(body, stored)
-
-    def __enter__(self) -> "BaseClient":
-        return self
-
-    def __exit__(self, *exc: Any) -> None:
-        self.close()
-
-    # --- サブクラスが実装する -------------------------------------------------
-
-    def _auth_headers(self) -> Dict[str, str]:
-        raise NotImplementedError
-
-    # --- 生レイヤー -----------------------------------------------------------
-
-    def request(
-        self,
-        path: str,
-        body: Optional[Dict[str, Any]] = None,
-        *,
-        method: str = "POST",
-        headers: Optional[Dict[str, str]] = None,
-        timeout: Optional[float] = None,
-        files: Optional[Dict[str, Tuple[str, bytes, str]]] = None,
-        form_data: Optional[List[Tuple[str, str]]] = None,
-    ) -> Dict[str, Any]:
-        """Send JSON and return the response JSON (dict) unchanged.
-
-        Response headers are not part of the return value. Listen for the
-        ``response`` event, or use ``chat()``, to read ``request_id``.
-
-        To upload a file, pass ``files`` ({field: (filename, bytes, media_type)}) and
-        optionally ``form_data`` ([(name, value), ...]; a name may repeat) with
-        ``body=None``. The request is then multipart/form-data and the JSON
-        ``Content-Type`` is not set (httpx adds the boundary). With ``form_data``
-        alone (no ``files``), the fields go as application/x-www-form-urlencoded.
-        """
-        value, _meta = self._read_json(
-            path,
-            body,
-            method=method,
-            headers=headers,
-            timeout=timeout,
-            files=files,
-            form_data=form_data,
-        )
-        return value
-
-    def _read_json(
-        self,
-        path: str,
-        body: Optional[Dict[str, Any]] = None,
-        *,
-        method: str = "POST",
-        headers: Optional[Dict[str, str]] = None,
-        timeout: Optional[float] = None,
-        files: Optional[Dict[str, Tuple[str, bytes, str]]] = None,
-        form_data: Optional[List[Tuple[str, str]]] = None,
-    ) -> Tuple[Dict[str, Any], _CallMeta]:
-        """Like ``request()``, but also return call metadata for ``chat()``."""
-        resp, meta = self._open(
-            method, path, body, headers, timeout, stream=False, files=files, form_data=form_data
-        )
-        try:
-            if len(resp.content) > _MAX_RESPONSE_BYTES:
-                self._emit_request_error(meta, "response_too_large")
-                raise _too_large(_MAX_RESPONSE_BYTES, self.lang)
-            try:
-                value = resp.json()
-            except ValueError as e:
-                self._emit_request_error(meta, "invalid_json_response")
-                raise LLMError(
-                    self._t("invalid_json_response", preview=resp.text[:200]),
-                    code="invalid_json_response",
-                ) from e
-            if not isinstance(value, dict):
-                # Valid JSON but not an object (array, scalar, null).
-                self._emit_request_error(meta, "invalid_json_response")
-                raise LLMError(
-                    self._t("invalid_json_response", preview=resp.text[:200]),
-                    code="invalid_json_response",
-                )
-            return value, meta
-        finally:
-            resp.close()
-
-    def request_stream(
-        self,
-        path: str,
-        body: Optional[Dict[str, Any]] = None,
-        *,
-        headers: Optional[Dict[str, str]] = None,
-        timeout: Optional[float] = None,
-    ) -> "_EventStream":
-        """Send JSON and yield SSE events. HTTP errors are raised by this call.
-
-        The returned stream has ``request_id`` and ``retries`` as soon as this
-        returns (response headers have been received). It closes the response
-        when read to the end, on error, or on ``close()``. Call ``close()`` to
-        stop early (a stream that is dropped without ``close()`` is also closed
-        when it is garbage-collected).
-        """
-        resp, meta = self._open("POST", path, body, headers, timeout, stream=True)
-        return _EventStream(self, resp, meta)
-
-    # --- 内部 -----------------------------------------------------------------
-
     def _headers(
         self, stream: bool, extra: Optional[Dict[str, str]], multipart: bool = False
     ) -> Dict[str, str]:
@@ -957,6 +461,9 @@ class BaseClient:
         if multipart:
             del h["Content-Type"]  # httpx adds multipart/form-data with the boundary
         return _merge_headers(h, self._auth_headers(), self._extra_headers, extra or {})
+
+    def _auth_headers(self) -> Dict[str, str]:
+        raise NotImplementedError
 
     def _t(self, msg_id: str, **params: Any) -> str:
         return t(msg_id, self.lang, **params)
@@ -970,16 +477,20 @@ class BaseClient:
             return self._t("hint_%d" % status)
         return None
 
-    def _sleep(self, seconds: float) -> None:
-        time.sleep(seconds)
+    def _random(self) -> float:
+        # `random` is looked up at call time so patching it in the shell's module works.
+        return random.random()
 
     def _retry_delay(self, attempt: int, retry_after: Optional[str]) -> float:
-        delay = _retry_after_delay(retry_after, self.retry_after_max)
-        if delay is None:
-            delay = min(8.0, 0.5 * (2 ** attempt)) * (0.75 + random.random() / 2)
-        return delay
+        return retry_delay(attempt, retry_after, self.retry_after_max, lambda: self._random())
 
-    def _emit_retry(
+    def _retry_machine(self) -> RetryMachine:
+        """A fresh retry policy for one call, from the client's current settings."""
+        return RetryMachine(
+            self.max_retries, self.retry_after_max, delay_fn=lambda a, r: self._retry_delay(a, r)
+        )
+
+    def _prepare_retry(
         self,
         method: str,
         path: str,
@@ -989,9 +500,11 @@ class BaseClient:
         status_code: Optional[int],
         request_id: Optional[str],
         retry_after: Optional[str] = None,
-    ) -> None:
-        """Tell listeners, then sleep. The delay in the payload is what we sleep."""
-        delay = self._retry_delay(attempt, retry_after)
+        delay: Optional[float] = None,
+    ) -> float:
+        """Emit the ``retry`` event and return the delay the shell must now sleep."""
+        if delay is None:
+            delay = self._retry_delay(attempt, retry_after)
         self._emit(
             "retry",
             retry_payload(
@@ -1007,7 +520,7 @@ class BaseClient:
                 request_id,
             ),
         )
-        self._sleep(delay)
+        return delay
 
     def _call_meta(
         self,
@@ -1076,6 +589,277 @@ class BaseClient:
             },
         )
 
+    def _validate_json_response(self, resp: httpx.Response, meta: _CallMeta) -> Dict[str, Any]:
+        """Check a buffered non-stream response and return its JSON object.
+
+        Raises `LLMError` (`response_too_large` / `invalid_json_response`) and emits
+        `request_error` first. Does not close `resp`; the shell does.
+        """
+        if len(resp.content) > _MAX_RESPONSE_BYTES:
+            self._emit_request_error(meta, "response_too_large")
+            raise _too_large(_MAX_RESPONSE_BYTES, self.lang)
+        try:
+            value = resp.json()
+        except ValueError as e:
+            self._emit_request_error(meta, "invalid_json_response")
+            raise LLMError(
+                self._t("invalid_json_response", preview=resp.text[:200]),
+                code="invalid_json_response",
+            ) from e
+        if not isinstance(value, dict):
+            # Valid JSON but not an object (array, scalar, null).
+            self._emit_request_error(meta, "invalid_json_response")
+            raise LLMError(
+                self._t("invalid_json_response", preview=resp.text[:200]),
+                code="invalid_json_response",
+            )
+        return value
+
+    def _make_error(self, resp: httpx.Response) -> APIStatusError:
+        body = error_body(resp)
+        msg = error_message(body)
+        message = self._t("api_error", provider=self.provider, status=resp.status_code)
+        if msg:
+            message += ": " + msg  # the API's own message is not translated
+        hint = self._hint(resp.status_code, body)
+        if hint:
+            message += "\n" + hint
+        return status_error_class(resp.status_code, body)(
+            message,
+            status_code=resp.status_code,
+            body=body,
+            provider=self.provider,
+            request_id=request_id_of(resp.headers),
+            headers=dict(resp.headers),
+        )
+
+
+class BaseClient(_ClientCore):
+    """Shared raw HTTP layer for the provider clients (synchronous shell)."""
+
+    def _make_client(self, transport: Any) -> httpx.Client:
+        return httpx.Client(**self._client_kwargs(transport))
+
+    def close(self) -> None:
+        """内部の HTTP クライアントを閉じる。"""
+        self._client.close()
+
+    def _cache_lookup(self, body: Dict[str, Any]) -> Optional[ChatResult]:
+        """Return the cached result for this request body, or None (miss or cache failure)."""
+        if self.cache is None:
+            return None
+        try:
+            key = cache_key(self.provider, body, self._cache_context(), self._api_key)
+            if isinstance(self.cache, SQLiteCache):
+                return self.cache.get(key, secret=self._api_key)
+            return self.cache.get(key)
+        except Exception as exc:
+            report_io_error(self, self.cache, "cache", "lookup", exc)
+            return None
+
+    def _cache_store(self, body: Dict[str, Any], result: ChatResult) -> None:
+        """Store a result in the cache, ignoring cache failures."""
+        if self.cache is None:
+            return
+        try:
+            key = cache_key(self.provider, body, self._cache_context(), self._api_key)
+            if isinstance(self.cache, SQLiteCache):
+                self.cache.put(key, self.provider, result, secret=self._api_key)
+            else:
+                self.cache.put(key, self.provider, result)
+        except Exception as exc:
+            report_io_error(self, self.cache, "cache", "store", exc)
+
+    def _lookup_chat_cache(self, body: Dict[str, Any]) -> Optional[ChatResult]:
+        """Return a cached chat result and emit ``cache_hit``, or None on a miss."""
+        cached = self._cache_lookup(body)
+        if cached is None:
+            return None
+        self._emit("cache_hit", cache_hit_payload(self.provider, False, body.get("model"), cached))
+        return cached
+
+    def _log_call(
+        self, body: Dict[str, Any], response: Any, *, stream: bool = False, cached: bool = False
+    ) -> None:
+        """Write one record to the log, ignoring log failures."""
+        if self.log is None:
+            return
+        try:
+            self.log.write(
+                self.provider, body.get("model"), body, response, stream=stream, cached=cached
+            )
+        except Exception as exc:
+            report_io_error(self, self.log, "log", "write", exc)
+
+    def _log_chunks(
+        self, body: Dict[str, Any], chunks: Iterator[ChatChunk], cached: bool
+    ) -> Iterator[ChatChunk]:
+        """Pass chunks through and log the whole stream once it has been read to the end."""
+        if self.log is None:
+            yield from chunks
+            return
+        recorder = ChunkLogRecorder(_STREAM_BUFFER_LIMIT)
+        for chunk in chunks:
+            recorder.observe(chunk)
+            yield chunk
+        self._log_call(body, recorder.response(), stream=True, cached=cached)
+
+    def _stream_events(
+        self, path: str, body: Dict[str, Any], timeout: Optional[float] = None
+    ) -> Tuple[Iterator[SSEEvent], bool]:
+        """`request_stream()` with the response cache: replay a hit, record a miss.
+
+        A stream is stored only when it was read to the end (or up to its terminal event),
+        as a `ChatResult` whose `raw["events"]` holds the SSE events.
+        Returns the events and whether they were replayed from the cache.
+        The iterator exposes `request_id` and `retries` (and `started` for a live stream).
+        """
+        cached = self._cache_lookup(body)
+        if cached is not None and isinstance(cached.raw.get("events"), list):
+            replay = [SSEEvent(e.get("event"), e.get("data", "")) for e in cached.raw["events"]]
+            self._emit(
+                "cache_hit", cache_hit_payload(self.provider, True, body.get("model"), cached)
+            )
+            return _ReplayEvents(replay, cached.request_id, cached.retries), True
+        events = self.request_stream(path, body, timeout=timeout)
+        if self.cache is None:
+            return events, False
+        recorded = self._record_events(events, body)
+        return (
+            _TaggedIter(
+                recorded,
+                request_id=events.request_id,
+                retries=events.retries,
+                started=events.started,
+                method=events.method,
+                path=events.path,
+                status_code=events.status_code,
+            ),
+            False,
+        )
+
+    def _record_events(self, events: "_EventStream", body: Dict[str, Any]) -> Iterator[SSEEvent]:
+        # Parsers stop at the terminal event and close this generator early, so only
+        # a terminal event marks the stream complete. EOF without one (a cut-off
+        # stream), errors and early stops are not stored.
+        recorder = StreamRecorder(_STREAM_BUFFER_LIMIT)
+        try:
+            for ev in events:
+                recorder.observe(ev)
+                yield ev
+        finally:
+            # Close even when the caller stops early, so the response is released now.
+            # The latency is measured before closing, as it always was.
+            stored = recorder.finish(events.started, events.request_id, events.retries)
+            close = getattr(events, "close", None)
+            if close is not None:
+                close()
+            if stored is not None:
+                self._cache_store(body, stored)
+
+    def __enter__(self) -> "BaseClient":
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self.close()
+
+    # --- 生レイヤー -----------------------------------------------------------
+
+    def request(
+        self,
+        path: str,
+        body: Optional[Dict[str, Any]] = None,
+        *,
+        method: str = "POST",
+        headers: Optional[Dict[str, str]] = None,
+        timeout: Optional[float] = None,
+        files: Optional[Dict[str, Tuple[str, bytes, str]]] = None,
+        form_data: Optional[List[Tuple[str, str]]] = None,
+    ) -> Dict[str, Any]:
+        """Send JSON and return the response JSON (dict) unchanged.
+
+        Response headers are not part of the return value. Listen for the
+        ``response`` event, or use ``chat()``, to read ``request_id``.
+
+        To upload a file, pass ``files`` ({field: (filename, bytes, media_type)}) and
+        optionally ``form_data`` ([(name, value), ...]; a name may repeat) with
+        ``body=None``. The request is then multipart/form-data and the JSON
+        ``Content-Type`` is not set (httpx adds the boundary). With ``form_data``
+        alone (no ``files``), the fields go as application/x-www-form-urlencoded.
+        """
+        value, _meta = self._read_json(
+            path,
+            body,
+            method=method,
+            headers=headers,
+            timeout=timeout,
+            files=files,
+            form_data=form_data,
+        )
+        return value
+
+    def _read_json(
+        self,
+        path: str,
+        body: Optional[Dict[str, Any]] = None,
+        *,
+        method: str = "POST",
+        headers: Optional[Dict[str, str]] = None,
+        timeout: Optional[float] = None,
+        files: Optional[Dict[str, Tuple[str, bytes, str]]] = None,
+        form_data: Optional[List[Tuple[str, str]]] = None,
+    ) -> Tuple[Dict[str, Any], _CallMeta]:
+        """Like ``request()``, but also return call metadata for ``chat()``."""
+        resp, meta = self._open(
+            method, path, body, headers, timeout, stream=False, files=files, form_data=form_data
+        )
+        try:
+            return self._validate_json_response(resp, meta), meta
+        finally:
+            resp.close()
+
+    def request_stream(
+        self,
+        path: str,
+        body: Optional[Dict[str, Any]] = None,
+        *,
+        headers: Optional[Dict[str, str]] = None,
+        timeout: Optional[float] = None,
+    ) -> "_EventStream":
+        """Send JSON and yield SSE events. HTTP errors are raised by this call.
+
+        The returned stream has ``request_id`` and ``retries`` as soon as this
+        returns (response headers have been received). It closes the response
+        when read to the end, on error, or on ``close()``. Call ``close()`` to
+        stop early (a stream that is dropped without ``close()`` is also closed
+        when it is garbage-collected).
+        """
+        resp, meta = self._open("POST", path, body, headers, timeout, stream=True)
+        return _EventStream(self, resp, meta)
+
+    # --- 内部 -----------------------------------------------------------------
+
+    def _sleep(self, seconds: float) -> None:
+        time.sleep(seconds)
+
+    def _emit_retry(
+        self,
+        method: str,
+        path: str,
+        stream: bool,
+        attempt: int,
+        reason: str,
+        status_code: Optional[int],
+        request_id: Optional[str],
+        retry_after: Optional[str] = None,
+        delay: Optional[float] = None,
+    ) -> None:
+        """Tell listeners, then sleep. The delay in the payload is what we sleep."""
+        delay = self._prepare_retry(
+            method, path, stream, attempt, reason, status_code, request_id, retry_after, delay
+        )
+        self._sleep(delay)
+
     def _open(
         self,
         method: str,
@@ -1107,6 +891,7 @@ class BaseClient:
             kwargs["files"] = files or {}
         started = time.monotonic()
         attempt = 0
+        machine = self._retry_machine()
         while True:
             try:
                 req = self._client.build_request(
@@ -1141,11 +926,16 @@ class BaseClient:
             except httpx.RequestError as e:
                 if resp is not None:
                     resp.close()
-                if attempt < self.max_retries and _is_retryable_transport_error(
-                    e, self.retry_read_timeout
-                ):
-                    self._emit_retry(method, path, stream, attempt, _transport_reason(e), None, None)
-                    attempt += 1
+                decision = machine.on_transport_error(
+                    _is_retryable_transport_error(e, self.retry_read_timeout),
+                    _transport_reason(e),
+                )
+                if decision is not None:
+                    self._emit_retry(
+                        method, path, stream, decision.attempt, decision.reason, None, None,
+                        delay=decision.delay,
+                    )
+                    attempt = machine.attempt
                     continue
                 latency = time.monotonic() - started
                 if isinstance(e, httpx.TimeoutException):
@@ -1197,15 +987,19 @@ class BaseClient:
                     },
                 )
                 return resp, meta
-            if _should_retry_status(resp.status_code, error_body(resp)) and attempt < self.max_retries:
+            decision = machine.on_status(
+                resp.status_code, error_body(resp), resp.headers.get("retry-after")
+            )
+            if decision is not None:
                 retry_after = resp.headers.get("retry-after")
                 status_code = resp.status_code
                 request_id = request_id_of(resp.headers)
                 resp.close()
                 self._emit_retry(
-                    method, path, stream, attempt, "status", status_code, request_id, retry_after
+                    method, path, stream, decision.attempt, decision.reason, status_code,
+                    request_id, retry_after, delay=decision.delay,
                 )
-                attempt += 1
+                attempt = machine.attempt
                 continue
             try:
                 err_status = self._make_error(resp)
@@ -1228,24 +1022,6 @@ class BaseClient:
                 raise err_status
             finally:
                 resp.close()
-
-    def _make_error(self, resp: httpx.Response) -> APIStatusError:
-        body = error_body(resp)
-        msg = error_message(body)
-        message = self._t("api_error", provider=self.provider, status=resp.status_code)
-        if msg:
-            message += ": " + msg  # the API's own message is not translated
-        hint = self._hint(resp.status_code, body)
-        if hint:
-            message += "\n" + hint
-        return status_error_class(resp.status_code, body)(
-            message,
-            status_code=resp.status_code,
-            body=body,
-            provider=self.provider,
-            request_id=request_id_of(resp.headers),
-            headers=dict(resp.headers),
-        )
 
 
 class _EventStream:

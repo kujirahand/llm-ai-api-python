@@ -100,6 +100,7 @@ class FallbackTest(unittest.TestCase):
         src = ""
         base = os.path.dirname(llm_ai_api.__file__)
         for name in (
+            "_sansio.py",
             "_http.py",
             "_async_http.py",
             "_events.py",
