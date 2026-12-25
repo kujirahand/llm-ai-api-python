@@ -27,7 +27,7 @@ r = await m.aembed(["dog", "cat"])  # async
 
 | Argument | Description |
 |---|---|
-| `input` | A string, or a non-empty list of strings |
+| `input` | A string, or a non-empty list (or other sequence, such as a tuple) of strings |
 | `dimensions` | Size of the vectors. Sent only when given; support depends on the model |
 | `extra` | A dict merged into the request body last |
 | `timeout` | Timeout for this call only (seconds) |
@@ -50,8 +50,8 @@ The request goes to `/embeddings` on the configured base URL, in the OpenAI form
 
 | Provider | Support |
 |---|---|
-| `openai` / `ollama` | `/embeddings` and `dimensions` are in the official documentation |
-| `openrouter` / `google` / `lmstudio` | `/embeddings` is in the official documentation. We could not confirm `dimensions` there; it is sent as is when given |
+| `openai` / `openrouter` / `ollama` | `/embeddings` and `dimensions` are in the official documentation |
+| `google` / `lmstudio` | `/embeddings` is in the official documentation. We could not confirm `dimensions` there; it is sent as is when given |
 | `grok` / `muse` / `strata` | Not confirmed to have `/embeddings`. The request is sent, and the API returns an error if it does not |
 | `anthropic` | Has no embedding model of its own: raises `LLMConfigError(code="unsupported_modality")` without sending anything |
 
@@ -71,4 +71,4 @@ OpenAI-compatible providers added with `register_provider()` work too ([Adding a
 |---|---|
 | `invalid_option` | `input` is an empty list or not text, or `extra` is not a dict (`LLMConfigError`, before sending) |
 | `unsupported_modality` | An Anthropic-format provider (`LLMConfigError`, before sending) |
-| `invalid_json_response` | The vectors do not match the input: wrong count, duplicate `index`, non-numeric values, and so on (`LLMError`) |
+| `invalid_json_response` | The vectors do not match the input: wrong count, duplicate `index`, vectors of different sizes, values that are not finite numbers, and so on (`LLMError`) |

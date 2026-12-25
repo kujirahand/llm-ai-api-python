@@ -4,6 +4,9 @@ import asyncio
 import os
 import tempfile
 import unittest
+from collections import UserList
+
+import httpx
 
 from llm_ai_api import BadRequestError, EmbeddingResult, LLMConfigError, LLMError, llm, register_provider
 
@@ -116,6 +119,8 @@ class EmbedTest(unittest.TestCase):
             "base64": {"data": [item(0, "SECRET"), item(1, "SECRET")]},
             "empty vector": payload([1.0], []),
             "non-number": payload([1.0], [None]),
+            "different sizes": payload([1.0, 2.0], [1.0]),
+            "too large int": payload([1.0], [10**400]),
         }
         for name, data in cases.items():
             m, _ = self.make(data)
@@ -123,6 +128,42 @@ class EmbedTest(unittest.TestCase):
                 m.embed(["a", "b"])
             self.assertEqual(cm.exception.code, "invalid_json_response")
             self.assertNotIn("SECRET", str(cm.exception))
+
+    def test_non_finite_numbers(self):
+        for number in ("1e400", "-1e400", "NaN", "Infinity"):
+            content = '{"data": [{"index": 0, "embedding": [1, %s]}]}' % number
+            rec = Recorder(httpx.Response(200, content=content.encode()))
+            m = llm("openai:emb", api_key="k", transport=rec.transport, lang="en")
+            with self.subTest(number), self.assertRaises(LLMError) as cm:
+                m.embed("a")
+            self.assertEqual(cm.exception.code, "invalid_json_response")
+
+    def test_any_sequence_of_strings(self):
+        m, rec = self.make()
+        m.embed(UserList(["a"]))
+        self.assertEqual(rec.body()["input"], ["a"])
+
+    def test_extra_input_changed_while_the_request_is_in_flight(self):
+        texts = []
+
+        def handler(request):
+            texts.append("late")
+            return json_response(payload([1.0], [2.0]))
+
+        async def run():
+            async with llm("openai:emb", api_key="k", transport=httpx.MockTransport(handler)) as m:
+                return await m.aembed("", extra={"input": texts})
+
+        for call in ("sync", "async"):
+            texts[:] = ["a", "b"]
+            with self.subTest(call):
+                if call == "sync":
+                    with llm("openai:emb", api_key="k", transport=httpx.MockTransport(handler)) as m:
+                        r = m.embed("", extra={"input": texts})
+                else:
+                    r = asyncio.run(run())
+                self.assertEqual(r.embeddings, [[1.0], [2.0]])
+                self.assertEqual(len(texts), 3)
 
     def test_missing_usage_and_model(self):
         m, _ = self.make({"data": [{"embedding": [1]}]})

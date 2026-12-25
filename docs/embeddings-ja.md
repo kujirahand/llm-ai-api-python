@@ -27,7 +27,7 @@ r = await m.aembed(["犬", "猫"])  # 非同期
 
 | 引数 | 説明 |
 |---|---|
-| `input` | 文字列、または空でない文字列のリスト |
+| `input` | 文字列、または空でない文字列のリスト（タプルなどのシーケンスも可） |
 | `dimensions` | ベクトルの次元数。指定したときだけ送る。対応はモデルによる |
 | `extra` | リクエストボディに最後にマージする dict |
 | `timeout` | この呼び出しだけのタイムアウト（秒） |
@@ -50,8 +50,8 @@ r = await m.aembed(["犬", "猫"])  # 非同期
 
 | プロバイダー | 対応 |
 |---|---|
-| `openai` / `ollama` | `/embeddings` と `dimensions` が公式ドキュメントにある |
-| `openrouter` / `google` / `lmstudio` | `/embeddings` が公式ドキュメントにある。`dimensions` の記載は確認できていないが、指定すればそのまま送る |
+| `openai` / `openrouter` / `ollama` | `/embeddings` と `dimensions` が公式ドキュメントにある |
+| `google` / `lmstudio` | `/embeddings` が公式ドキュメントにある。`dimensions` の記載は確認できていないが、指定すればそのまま送る |
 | `grok` / `muse` / `strata` | `/embeddings` の有無は未確認。そのまま送り、なければ API のエラーになる |
 | `anthropic` | 自社の埋め込みモデルがないため、通信せずに `LLMConfigError(code="unsupported_modality")` |
 
@@ -71,4 +71,4 @@ r = await m.aembed(["犬", "猫"])  # 非同期
 |---|---|
 | `invalid_option` | `input` が空のリストや文字列以外、または `extra` が dict でない（`LLMConfigError`。通信前） |
 | `unsupported_modality` | Anthropic 形式のプロバイダー（`LLMConfigError`。通信前） |
-| `invalid_json_response` | 応答のベクトルが入力と対応しない（件数違い、`index` の重複、数値でない値など。`LLMError`） |
+| `invalid_json_response` | 応答のベクトルが入力と対応しない（件数違い、`index` の重複、次元の不揃い、有限の数値でない値など。`LLMError`） |

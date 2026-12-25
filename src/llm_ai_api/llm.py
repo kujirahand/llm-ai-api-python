@@ -362,11 +362,11 @@ class LLM:
         merged last. The defaults given to `llm()` (`system`, `extra`, ...) are for chat
         and are not used. Not cached or logged (docs/embeddings.md).
         """
-        body = build_embedding_body(
+        body, expected = build_embedding_body(
             self.client, self.provider, self.model, input, dimensions, extra
         )
         response = self.client.request(EMBEDDINGS_PATH, body, timeout=timeout)
-        return parse_embedding_response(response, body, self.client.lang)
+        return parse_embedding_response(response, expected, self.client.lang)
 
     def models(self, *, raw: bool = False, timeout: Optional[float] = None) -> List[Any]:
         """List the provider's model IDs, or raw model objects when ``raw`` is true.
@@ -592,13 +592,13 @@ class LLM:
         timeout: Optional[float] = None,
     ) -> EmbeddingResult:
         """Async version of :meth:`embed`."""
-        body = build_embedding_body(
+        body, expected = build_embedding_body(
             self.client, self.provider, self.model, input, dimensions, extra
         )
         response = await self._get_async_client().request(
             EMBEDDINGS_PATH, body, timeout=timeout
         )
-        return parse_embedding_response(response, body, self.client.lang)
+        return parse_embedding_response(response, expected, self.client.lang)
 
     async def amodels(self, *, raw: bool = False, timeout: Optional[float] = None) -> List[Any]:
         """Async version of :meth:`models`."""
