@@ -178,6 +178,7 @@ class AnthropicClient(BaseClient):
     auth_header = "x-api-key"
     auth_scheme = ""
     models_style = "anthropic"
+    supports_embeddings = False
 
     def __init__(
         self, *args: Any, anthropic_version: str = "2026-10-21", **kwargs: Any

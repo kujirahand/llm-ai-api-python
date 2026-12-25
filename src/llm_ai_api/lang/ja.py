@@ -51,6 +51,10 @@ MESSAGES = {
     "invalid_models_response": "モデル一覧の応答の {field!r} はリストである必要があります（受信した型: {kind}）。",
     "models_page_limit": "モデル一覧のページ数が上限（{limit} ページ）を超えました。",
     "models_item_limit": "モデル一覧の件数が上限（{limit} 件）を超えました。",
+    "unsupported_embeddings": "{provider} では、このライブラリ経由の埋め込みは使えません。OpenAI 互換の /embeddings を持つプロバイダーを使ってください。",
+    "invalid_embed_input": "embed() の input には文字列、または空でない文字列のリストを指定してください。",
+    "invalid_embed_extra": "embed() の extra には dict を指定してください。",
+    "invalid_embeddings_response": "埋め込みの応答が入力と対応していません。入力ごとに 1 つ、計 {expected} 個の、次元の揃った有限の数値ベクトルが必要です。",
     "invalid_transcription_response": "文字起こしの応答に文字列の text フィールドがありません（キーと型: {shape}）。",
     "response_too_large": "レスポンスがサイズの上限（{limit} バイト）を超えました",
     # API エラー

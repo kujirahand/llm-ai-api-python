@@ -563,7 +563,7 @@ class AsyncTwinTest(RegistryTestCase, unittest.IsolatedAsyncioTestCase):
             "provider", "default_base_url", "api_key_env", "api_key_env_fallbacks",
             "base_url_env", "api_key_default", "api_key_optional", "api_format",
             "auth_header", "auth_scheme", "fixed_headers", "header_options",
-            "supports_models", "supports_audio", "models_style", "rules_provider",
+            "supports_models", "supports_audio", "supports_embeddings", "models_style", "rules_provider",
             "max_tokens_field", "stream_include_usage",
         ):
             self.assertEqual(getattr(entry.sync, attr), getattr(entry.async_, attr), attr)

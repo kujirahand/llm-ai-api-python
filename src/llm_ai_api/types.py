@@ -104,6 +104,25 @@ class ChatChunk:
 
 
 @dataclass
+class EmbeddingResult:
+    """Result of `LLM.embed()` / `LLM.aembed()`. `raw` is the response JSON.
+
+    `embeddings` has one vector per input, in input order. `usage` is None when the
+    provider sent none.
+    """
+
+    embeddings: List[List[float]]
+    model: Optional[str] = None
+    usage: Optional[Usage] = None
+    raw: Dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def embedding(self) -> List[float]:
+        """The first vector (the only one when the input was a single string)."""
+        return self.embeddings[0]
+
+
+@dataclass
 class SSEEvent:
     """One Server-Sent Event. `data` is the raw string."""
 

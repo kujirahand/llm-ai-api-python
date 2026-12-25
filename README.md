@@ -81,6 +81,7 @@ For step-by-step setup, see the [Tutorial](https://github.com/kujirahand/llm-ai-
 | `ask_stream(prompt)` | `aask_stream(prompt)` | Get the LLM response as a stream |
 | `chat(messages)` | `achat(messages)` | Give the LLM a conversation and get a response |
 | `chat_stream(messages)` | `achat_stream(messages)` | Give the LLM a conversation and get the response as a stream |
+| `embed(text)` | `aembed(text)` | Convert text into embedding vectors ([docs/embeddings.md](https://github.com/kujirahand/llm-ai-api-python/blob/main/docs/embeddings.md)) |
 | `models()` | `amodels()` | List available model IDs |
 
 For the full list of methods, see the [API Reference](https://github.com/kujirahand/llm-ai-api-python/blob/main/docs/api.md).
@@ -313,6 +314,7 @@ See [`examples/`](https://github.com/kujirahand/llm-ai-api-python/tree/main/exam
 | `image_desc.py` | Describe an image |
 | `models_test.py` | Two models (GPT-6 Luna and Claude Haiku) discuss the breakfast menu, using the `models` constants (needs both API keys) |
 | `cache_demo.py` | Ask the same question twice and see the second answer come from the cache |
+| `embeddings.py` | Find the text closest in meaning with `embed()` (pass an embedding model; [docs/embeddings.md](https://github.com/kujirahand/llm-ai-api-python/blob/main/docs/embeddings.md)) |
 | `local-llm-lmstudio.py` | Try `ask()` / `chat()` / `ask_stream()` against a local LM Studio server ([docs/local_llm-lmstudio.md](https://github.com/kujirahand/llm-ai-api-python/blob/main/docs/local_llm-lmstudio.md)) |
 | `local-llm-ollama.py` | Try `ask()` / `chat()` / `ask_stream()` against a local Ollama server ([docs/local_llm-ollama.md](https://github.com/kujirahand/llm-ai-api-python/blob/main/docs/local_llm-ollama.md)) |
 | `local-llm-strata.py` | Try `ask()` / `chat()` / `ask_stream()` against a local Strata server ([docs/local_llm-strata.md](https://github.com/kujirahand/llm-ai-api-python/blob/main/docs/local_llm-strata.md)) |

@@ -51,6 +51,7 @@ _DECLARED = (
     "header_options",
     "supports_models",
     "supports_audio",
+    "supports_embeddings",
     "models_style",
     "rules_provider",
     "max_tokens_field",

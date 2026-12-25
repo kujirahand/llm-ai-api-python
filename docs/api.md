@@ -56,6 +56,10 @@ The question and answer methods accept the per-call keyword arguments `system` /
 - After the stream has been read to its end, `stream.result` is a `ChatResult` for the whole response: `text` (all deltas joined), `model`, `stop_reason`, `usage` (`None` if the provider sent none), `raw` (`{"events": [...]}`, the JSON of every stream event), `request_id`, `retries`, and `latency` (seconds until the end; `None` for a replay from the cache). It is `None` before the end, after an error, and after an early `close()` / `aclose()`. Read the iterator until it stops: stopping right after the last text delta does not reach the end of the stream. The provider layer's `stream_chat()` iterator has the same `result`. Building it keeps every event in memory until the stream ends, so a very long stream uses more memory than reading the deltas alone.
 - The old names `stream()` / `astream()` remain as deprecated aliases (same behavior as `ask_stream()` / `aask_stream()`). Use the new names in new code.
 
+### Embeddings
+
+`embed(input, *, dimensions=None, extra=None, timeout=None)` and `await aembed(...)` convert a string or a list of strings into embedding vectors and return an `EmbeddingResult`. They are not cached or written to the I/O log. Anthropic raises `LLMConfigError(code="unsupported_modality")`. See [Embeddings](embeddings.md).
+
 ### Model listing
 
 `models(*, raw=False, timeout=None)` and `await amodels(*, raw=False, timeout=None)` return model ID strings in provider order. Pass `raw=True` for the unchanged model dictionaries across all pages. `timeout` is in seconds; `None` uses the client setting. These calls are not cached or written to the I/O log. If the listing exceeds the page limit or the item limit, it raises `LLMError` (`code="models_pagination_limit"`).
@@ -135,6 +139,10 @@ The return value of `chat()` / `achat()`.
 | `tool_calls` | `list[ToolCall]` | Tool calls read from the response (empty when none). See [Tool calls and thinking](tools.md) |
 | `thinking` | `str \| None` | Reasoning text, or `None` |
 | `message` | `dict \| None` | Copy of the provider-format assistant message, to append to the history unchanged |
+
+### EmbeddingResult
+
+The return value of `embed()` / `aembed()`. It has `embeddings` (a list of vectors in input order), `embedding` (the first vector), `model`, `usage`, and `raw`.
 
 ### ChatChunk / SSEEvent / Usage
 

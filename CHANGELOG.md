@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add `embed()` / `aembed()` to convert text into embedding vectors through the OpenAI-compatible `/embeddings` endpoint, returning the new `EmbeddingResult` (`embeddings`, `embedding`, `model`, `usage`, `raw`). Anthropic raises `LLMConfigError` with `code="unsupported_modality"` (#156).
+
 ## 0.6.4
 
 - Add tool calls and thinking to the common interface. `chat()` / `achat()` accept `tools=`, and `ChatResult` gains `tool_calls` (each with the parsed arguments and the raw arguments string), `thinking` (the reasoning text as a plain string), and `message` (the assistant message to send back); `LLM.tool_results()` builds the follow-up messages that send tool results back, so a tool round trip needs no provider-specific code. The cache format is unchanged: on a cache hit the new fields are derived again from the stored raw response (#135).
