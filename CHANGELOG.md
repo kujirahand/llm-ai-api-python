@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.6.5
 
 - Add `embed()` / `aembed()` to convert text into embedding vectors through the OpenAI-compatible `/embeddings` endpoint, returning the new `EmbeddingResult` (`embeddings`, `embedding`, `model`, `usage`, `raw`). Anthropic raises `LLMConfigError` with `code="unsupported_modality"` (#156).
+- Refactor the duplicated sync and async HTTP code into a shared internal sans-I/O core (#137).
 
 ## 0.6.4
 
