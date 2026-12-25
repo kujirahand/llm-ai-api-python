@@ -51,6 +51,10 @@ MESSAGES = {
     "invalid_models_response": "The models response must contain a list in {field!r} (received {kind}).",
     "models_page_limit": "Model listing exceeded the pagination limit ({limit} pages).",
     "models_item_limit": "Model listing exceeded the item limit ({limit} items).",
+    "unsupported_embeddings": "{provider} does not support embeddings through this library. Use a provider with an OpenAI-compatible /embeddings endpoint.",
+    "invalid_embed_input": "embed() input must be a string or a non-empty list of strings.",
+    "invalid_embed_extra": "embed() extra must be a dict.",
+    "invalid_embeddings_response": "The embeddings response did not match the input: expected {expected} vector(s) of numbers, one per input.",
     "invalid_transcription_response": "The transcription response did not contain a string 'text' field (keys and types: {shape}).",
     "response_too_large": "The response is larger than the size limit ({limit} bytes)",
     # API エラー

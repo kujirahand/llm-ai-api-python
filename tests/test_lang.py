@@ -110,6 +110,7 @@ class FallbackTest(unittest.TestCase):
             "log.py",
             "_connection.py",
             "_structured.py",
+            "_embeddings.py",
             "_media.py",
             "_model_list.py",
             "_providers.py",

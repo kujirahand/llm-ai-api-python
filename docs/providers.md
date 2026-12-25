@@ -68,6 +68,7 @@ If you give neither `api_key_env` nor `api_key_default` and keep `api_key_requir
 A registered provider goes through the same machinery as a built-in one:
 
 - `ask()` / `chat()` / `ask_stream()` / `chat_stream()` and their async versions, `models()` / `amodels()`
+- `embed()` / `aembed()` (`"openai"` format only; the `"anthropic"` format raises `unsupported_modality`)
 - The response cache, the I/O log, [events](events.md), retries, and `request_id`
 - `images=` (`image_url` parts for the `"openai"` format, `image` blocks for `"anthropic"`) and `schema=` (`response_format` or `output_config.format`, by format)
 - The raw layer (`m.client.request(...)`). Features the common interface does not cover are available there

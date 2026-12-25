@@ -56,6 +56,10 @@ luna = llm("openai:gpt-6-luna")
 - ストリームを最後まで読み終えると、`stream.result` に応答全体の `ChatResult` が入ります: `text`（差分をすべて連結）、`model`、`stop_reason`、`usage`（プロバイダーが送らなければ `None`）、`raw`（`{"events": [...]}`。全ストリームイベントの JSON）、`request_id`、`retries`、`latency`（終端までの秒。キャッシュからの再生では `None`）。終端に届く前、エラー後、途中で `close()` / `aclose()` した後は `None` です。イテレーターは止まるまで読んでください（最後のテキスト差分で読むのをやめると、ストリームの終端には届きません）。プロバイダー層の `stream_chat()` のイテレーターにも同じ `result` があります。結果を作るため全イベントを終端までメモリに保持するので、非常に長いストリームでは差分だけを読む場合よりメモリを使います。
 - 旧名 `stream()` / `astream()` は非推奨のエイリアスとして残っています（`ask_stream()` / `aask_stream()` と同じ動作）。新規のコードでは新しい名前を使ってください。
 
+### 埋め込み
+
+`embed(input, *, dimensions=None, extra=None, timeout=None)` と `await aembed(...)` は、文字列または文字列のリストを埋め込みベクトルに変換し、`EmbeddingResult` を返します。キャッシュや入出力ログの対象外です。Anthropic は `LLMConfigError(code="unsupported_modality")` になります。詳細は [埋め込みの取得](embeddings-ja.md) を参照してください。
+
 ### モデル一覧
 
 `models(*, raw=False, timeout=None)` と `await amodels(*, raw=False, timeout=None)` は、プロバイダーの順序でモデル ID の文字列を返します。`raw=True` では全ページのモデル辞書を無加工で返します。`timeout` は秒単位で、`None` ならクライアントの設定を使います。この呼び出しはキャッシュや入出力ログの対象外です。ページ数の上限または件数の上限を超えると `LLMError`（`code="models_pagination_limit"`）になります。
@@ -135,6 +139,10 @@ def summarize(client: AppLLM, text: str) -> str:
 | `tool_calls` | `list[ToolCall]` | 応答から読み取ったツール呼び出し（無ければ空）。[ツール呼び出しと thinking](tools-ja.md) を参照 |
 | `thinking` | `str \| None` | 推論テキスト。無ければ `None` |
 | `message` | `dict \| None` | プロバイダー形式の assistant メッセージの写し。履歴にそのまま足す |
+
+### EmbeddingResult
+
+`embed()` / `aembed()` の戻り値です。`embeddings`（入力順のベクトルのリスト）、`embedding`（先頭のベクトル）、`model`、`usage`、`raw` があります。
 
 ### ChatChunk / SSEEvent / Usage
 

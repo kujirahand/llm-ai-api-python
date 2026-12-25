@@ -81,6 +81,7 @@ print(llm("deepseek:deepseek-chat").ask("こんにちは"))
 | `ask_stream(質問)` | `aask_stream(質問)` | LLMからの応答をストリームで得る |
 | `chat(会話履歴)` | `achat(会話履歴)` | LLMに会話を与えて応答を得る |
 | `chat_stream(会話履歴)` | `achat_stream(会話履歴)` | LLMに会話を与えて応答をストリームで得る |
+| `embed(文章)` | `aembed(文章)` | 文章を埋め込みベクトルに変換する（[docs/embeddings-ja.md](docs/embeddings-ja.md)） |
 | `models()` | `amodels()` | 利用可能なモデル ID を一覧する |
 
 全メソッドの一覧は [API リファレンス](docs/api-ja.md) を参照してください。
@@ -313,6 +314,7 @@ m = llm("openai:gpt-6-luna", lang="en")  # モデルごと
 | `image_desc.py` | 画像の内容を説明してもらう |
 | `models_test.py` | `models` の定数を使い、2 つのモデル（GPT-6 Luna と Claude Haiku）に朝食のメニューについて意見交換してもらう（両方の API キーが必要） |
 | `cache_demo.py` | 同じ質問を 2 回して、2 回目がキャッシュから返ることを確かめる |
+| `embeddings.py` | `embed()` で意味の近い文章を探す（埋め込みモデルを指定。[docs/embeddings-ja.md](docs/embeddings-ja.md)） |
 | `local-llm-lmstudio.py` | ローカルの LM Studio サーバーで `ask()` / `chat()` / `ask_stream()` を試す（[docs/local_llm-lmstudio-ja.md](docs/local_llm-lmstudio-ja.md)） |
 | `local-llm-ollama.py` | ローカルの Ollama サーバーで `ask()` / `chat()` / `ask_stream()` を試す（[docs/local_llm-ollama-ja.md](docs/local_llm-ollama-ja.md)） |
 | `local-llm-strata.py` | ローカルの Strata サーバーで `ask()` / `chat()` / `ask_stream()` を試す（[docs/local_llm-strata-ja.md](docs/local_llm-strata-ja.md)） |

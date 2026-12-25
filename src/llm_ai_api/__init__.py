@@ -34,7 +34,7 @@ from .openai import OpenAIClient
 from ._providers import register_provider
 from .openrouter import OpenRouterClient
 from .strata import StrataClient
-from .types import ChatChunk, ChatResult, SSEEvent, ToolCall, Usage
+from .types import ChatChunk, ChatResult, EmbeddingResult, SSEEvent, ToolCall, Usage
 
 __all__ = [
     "__version__",
@@ -64,6 +64,7 @@ __all__ = [
     "StrataClient",
     "ChatResult",
     "ChatChunk",
+    "EmbeddingResult",
     "SSEEvent",
     "Usage",
     "ToolCall",

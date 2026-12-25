@@ -20,6 +20,7 @@ from typing import (
 from ._async_http import _AsyncBaseClient
 from ._http import BaseClient, _check_retry_after_max
 from ._model_list import ModelPages
+from ._embeddings import EMBEDDINGS_PATH, build_embedding_body, parse_embedding_response
 from ._media import (
     check_audio,
     check_images,
@@ -34,7 +35,7 @@ from ._structured import inject_schema_extra, interpret_schema, parse_structured
 from ._tools import build_tool_results, inject_tools_extra, interpret_tools
 from .errors import LLMConfigError, LLMError
 from .lang import t
-from .types import ChatResult
+from .types import ChatResult, EmbeddingResult
 
 # Live read-only views of the provider registry (_providers.py): name or alias ->
 # (sync, async) classes. Kept under their old private names; nothing is declared here.
@@ -347,6 +348,26 @@ class LLM:
         )
         return self._transcript_text(response)
 
+    def embed(
+        self,
+        input: Union[str, Sequence[str]],
+        *,
+        dimensions: Optional[int] = None,
+        extra: Optional[Dict[str, Any]] = None,
+        timeout: Optional[float] = None,
+    ) -> EmbeddingResult:
+        """Convert text (a string or a list of strings) into embedding vectors.
+
+        Sends `/embeddings` once; `dimensions` is sent only when given and `extra` is
+        merged last. The defaults given to `llm()` (`system`, `extra`, ...) are for chat
+        and are not used. Not cached or logged (docs/embeddings.md).
+        """
+        body = build_embedding_body(
+            self.client, self.provider, self.model, input, dimensions, extra
+        )
+        response = self.client.request(EMBEDDINGS_PATH, body, timeout=timeout)
+        return parse_embedding_response(response, body, self.client.lang)
+
     def models(self, *, raw: bool = False, timeout: Optional[float] = None) -> List[Any]:
         """List the provider's model IDs, or raw model objects when ``raw`` is true.
 
@@ -561,6 +582,23 @@ class LLM:
             timeout=timeout,
         )
         return self._transcript_text(response)
+
+    async def aembed(
+        self,
+        input: Union[str, Sequence[str]],
+        *,
+        dimensions: Optional[int] = None,
+        extra: Optional[Dict[str, Any]] = None,
+        timeout: Optional[float] = None,
+    ) -> EmbeddingResult:
+        """Async version of :meth:`embed`."""
+        body = build_embedding_body(
+            self.client, self.provider, self.model, input, dimensions, extra
+        )
+        response = await self._get_async_client().request(
+            EMBEDDINGS_PATH, body, timeout=timeout
+        )
+        return parse_embedding_response(response, body, self.client.lang)
 
     async def amodels(self, *, raw: bool = False, timeout: Optional[float] = None) -> List[Any]:
         """Async version of :meth:`models`."""

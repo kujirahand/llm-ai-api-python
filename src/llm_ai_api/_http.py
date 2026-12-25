@@ -327,6 +327,7 @@ class _ClientCore:
     header_options: Tuple[Tuple[str, str], ...] = ()
     supports_models = True  # False: models() raises unsupported_models
     supports_audio = False  # True: LLM.transcribe() may use /audio/transcriptions
+    supports_embeddings = True  # False: LLM.embed() raises unsupported_modality
     models_style = "openai"  # model-list format: "openai", "anthropic" or "google"
     # Name used to look up the model drop rules (None: this client's `provider`).
     rules_provider: Optional[str] = None

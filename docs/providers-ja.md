@@ -68,6 +68,7 @@ llm("ds:deepseek-chat")
 登録したプロバイダーは、組み込みと同じ仕組みを通ります。
 
 - `ask()` / `chat()` / `ask_stream()` / `chat_stream()` とその非同期版、`models()` / `amodels()`
+- `embed()` / `aembed()`（`"openai"` 形式だけ。`"anthropic"` 形式では `unsupported_modality`）
 - 応答キャッシュ、入出力ログ、[イベント](events-ja.md)、リトライ、`request_id`
 - `images=`（`"openai"` 形式は `image_url`、`"anthropic"` 形式は `image` ブロック）、`schema=`（形式ごとに `response_format` または `output_config.format`）
 - 生レイヤー（`m.client.request(...)`）。共通インターフェイスが対応していない機能はこちらで使えます
