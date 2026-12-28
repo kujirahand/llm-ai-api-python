@@ -61,26 +61,7 @@ The [Tutorial](https://github.com/kujirahand/llm-ai-api-python/blob/main/docs/tu
 
 ## Examples
 
-See [`examples/`](https://github.com/kujirahand/llm-ai-api-python/tree/main/examples). Most scripts take a `provider:model` argument (or the `LLM_MODEL` env var). The `local-llm-*.py` scripts take a model name only (or `LMSTUDIO_MODEL` / `OLLAMA_MODEL` / `STRATA_MODEL`) and expect the matching local server to be running.
-
-| Script | What it shows |
-|---|---|
-| [`hello.py`](https://github.com/kujirahand/llm-ai-api-python/blob/main/examples/hello.py) | Ask for a greeting |
-| [`hello_stream.py`](https://github.com/kujirahand/llm-ai-api-python/blob/main/examples/hello_stream.py) | Print the reply as it streams |
-| [`hello_async.py`](https://github.com/kujirahand/llm-ai-api-python/blob/main/examples/hello_async.py) | `aask()` and `aask_stream()` with `asyncio.run` and `async with` |
-| [`ask.py`](https://github.com/kujirahand/llm-ai-api-python/blob/main/examples/ask.py) | Try `ask()` and `ask_stream()` with any model you pass as an argument |
-| [`chat_history.py`](https://github.com/kujirahand/llm-ai-api-python/blob/main/examples/chat_history.py) | Reply based on a chat history |
-| [`ocr_test.py`](https://github.com/kujirahand/llm-ai-api-python/blob/main/examples/ocr_test.py) | Read the text in an image |
-| [`image_desc.py`](https://github.com/kujirahand/llm-ai-api-python/blob/main/examples/image_desc.py) | Describe an image |
-| [`models_test.py`](https://github.com/kujirahand/llm-ai-api-python/blob/main/examples/models_test.py) | Two models (GPT-6 Luna and Claude Haiku) discuss the breakfast menu, using the `models` constants (needs both API keys) |
-| [`cache_demo.py`](https://github.com/kujirahand/llm-ai-api-python/blob/main/examples/cache_demo.py) | Ask the same question twice and see the second answer come from the cache |
-| [`embeddings.py`](https://github.com/kujirahand/llm-ai-api-python/blob/main/examples/embeddings.py) | Find the text closest in meaning with `embed()` (pass an embedding model; [docs/embeddings.md](https://github.com/kujirahand/llm-ai-api-python/blob/main/docs/embeddings.md)) |
-| [`local-llm-lmstudio.py`](https://github.com/kujirahand/llm-ai-api-python/blob/main/examples/local-llm-lmstudio.py) | Try `ask()` / `chat()` / `ask_stream()` against a local LM Studio server ([docs/local_llm-lmstudio.md](https://github.com/kujirahand/llm-ai-api-python/blob/main/docs/local_llm-lmstudio.md)) |
-| [`local-llm-ollama.py`](https://github.com/kujirahand/llm-ai-api-python/blob/main/examples/local-llm-ollama.py) | Try `ask()` / `chat()` / `ask_stream()` against a local Ollama server ([docs/local_llm-ollama.md](https://github.com/kujirahand/llm-ai-api-python/blob/main/docs/local_llm-ollama.md)) |
-| [`local-llm-strata.py`](https://github.com/kujirahand/llm-ai-api-python/blob/main/examples/local-llm-strata.py) | Try `ask()` / `chat()` / `ask_stream()` against a local Strata server ([docs/local_llm-strata.md](https://github.com/kujirahand/llm-ai-api-python/blob/main/docs/local_llm-strata.md)) |
-| [`register_provider.py`](https://github.com/kujirahand/llm-ai-api-python/blob/main/examples/register_provider.py) | Register your own server with `register_provider()` and try `ask()` / `ask_stream()` ([docs/providers.md](https://github.com/kujirahand/llm-ai-api-python/blob/main/docs/providers.md)) |
-
-`ask(prompt, images=[...])` builds each provider's image format from file paths, bytes, or http(s) URLs ([docs/multimodal.md](https://github.com/kujirahand/llm-ai-api-python/blob/main/docs/multimodal.md)). Native `content` dicts passed to `chat()` are not converted between providers.
+There are runnable examples for each feature. See the [list of examples](https://github.com/kujirahand/llm-ai-api-python/blob/main/examples/README.md).
 
 ## Used by
 

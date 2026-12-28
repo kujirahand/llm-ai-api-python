@@ -191,6 +191,8 @@ llm-ai-api-python/
 │   ├── local_llm-strata.md      # Strata の設定と LAN 越しの接続（英語）
 │   └── local_llm-strata-ja.md   # 同（日本語）
 └── examples/                # 使い方のサンプル（コメントは英語。_common.py は共通ヘルパー）
+    ├── README.md            # サンプルの一覧（英語）
+    └── README-ja.md         # 同（日本語）
 ```
 
 - インポート名は `llm_ai_api`、配布名（PyPI）は `llm-ai-api`。
@@ -646,7 +648,7 @@ LLMError                      # 基底
 - ユーザーに見えるメッセージを追加・変更したら、`lang/en.py` と `lang/ja.py` を更新する。
 - 公開 API を変更したら README-ja.md、README.md とこのファイルを同時に更新する。
 - **README-ja.md（日本語）が元で、README.md（英語）はその翻訳**。README-ja.md を変更したら、同じコミットで README.md にも同じ内容を英語で反映する（片方だけの変更はしない）。見出しの順序・コード例・リンクを両者で揃える。PyPI に表示されるのは README.md。そのため README.md 内のリポジトリ内ファイル・ディレクトリへのリンク（日本語 README、docs、examples など）は、PyPI からも開けるよう `https://github.com/kujirahand/llm-ai-api-python/blob/main/...` またはディレクトリ用の `.../tree/main/...` の絶対 URL にする。相対リンクは使わない。
-- **docs のページも README と同じ方針**（`*-ja.md` が元、`*.md` はその翻訳。見出しの順序・コード例・リンクを両者で揃え、各ページは先頭で英日お互いへリンクする。例外: `publish.md` は日本語のみ）。ページを追加・削除・リネームしたら、同じコミットで `docs/` の一覧（4 章）と索引 `docs/README.md` / `docs/README-ja.md` も更新する。
+- **docs のページも README と同じ方針**（`*-ja.md` が元、`*.md` はその翻訳。見出しの順序・コード例・リンクを両者で揃え、各ページは先頭で英日お互いへリンクする。例外: `publish.md` は日本語のみ）。ページを追加・削除・リネームしたら、同じコミットで `docs/` の一覧（4 章）と索引 `docs/README.md` / `docs/README-ja.md` も更新する。`examples/README.md` / `examples/README-ja.md`（サンプルの一覧）も同じ方針で、サンプルを追加・削除・リネームしたら同じコミットで更新する。
 - フォーマットは PEP 8 に準拠（ツールは強制しない）。
 
 ## 11. 公式 API 仕様の参照先
