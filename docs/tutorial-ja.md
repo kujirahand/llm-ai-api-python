@@ -241,6 +241,8 @@ asyncio.run(main())
 - `async with`（または `await m.aclose()`）で閉じます。閉じた `LLM` は再利用できません。
 - `asyncio.run()` のたびに新しい `llm()` を作ってください。
 - 非同期コードの中で同期版の `ask()` / `chat()` / `ask_stream()` / `chat_stream()` を呼ぶと、イベントループ全体が止まります。必ず `aask()` / `achat()` / `aask_stream()` / `achat_stream()` を使ってください。
+- `aask_stream()` / `achat_stream()` は、最初の反復（`async for` の開始時）に通信を始めます。接続エラーや HTTP エラーもそのときに発生します（同期版は呼び出した時点で発生します）。
+- 非同期に対応しているのは `llm()` のメソッドだけです。プロバイダークライアントや生レイヤー（`request()`）の非同期版はありません。
 
 ## 8. エラーを処理する
 
@@ -260,7 +262,7 @@ except LLMError as e:
 
 `APIStatusError` は `LLMError` の派生なので、先に書いてください。
 
-すべての例外は、言語に依存しない `code` 属性（例: `"missing_api_key"`）を持っています。エラーの判定には、翻訳で変わるメッセージの文面ではなく `code` を使ってください。
+すべての例外は、言語に依存しない `code` 属性（例: `"missing_api_key"`）を持っています。エラーの判定には、翻訳で変わるメッセージの文面ではなく `code` を使ってください。メッセージの言語（日本語 / 英語）は環境から自動で判定され、`set_language("ja")` や `llm(..., lang="ja")` でも指定できます（[エラーメッセージの言語](config-ja.md#エラーメッセージの言語)）。
 
 失敗したリクエストは、最大 `max_retries` 回（既定 2 回）自動でリトライされます。対象は、接続段階の失敗（サーバーに届いていないもの）と、HTTP 408 / 409 / 429 / 5xx だけです。クレジット・クォータ不足（`InsufficientCreditsError`。OpenAI の `insufficient_quota` や支出上限、Anthropic の `enforced_spend_limit_reached` を含む）はリトライしません。読み取りタイムアウトなど、送信した後の失敗はリトライしません（生成が二重に行われ、二重に課金されるのを防ぐため）。応答の速さが大事なサービスでは、`llm(..., max_retries=0)` や短い `timeout` を検討してください。詳しくは [設定リファレンス](config-ja.md) を参照してください。
 
@@ -325,6 +327,10 @@ asyncio.run(main())
 ## 10. 次のステップ
 
 - [セキュリティ上の注意](security-ja.md): アプリを公開する前に確認してください。
+- [ツール呼び出しと thinking](tools-ja.md): `chat()` に `tools=` を渡して、LLM に関数を使わせます。思考テキストの読み方もあります。
+- [構造化出力](structured-ja.md): `schema=` で、決まった形の JSON を受け取ります。
+- [画像入力と音声の文字起こし](multimodal-ja.md): `images=` と `transcribe()` の使い方です。
+- [埋め込みの取得](embeddings-ja.md): `embed()` で文章をベクトルに変換します。
 - [イベント](events-ja.md): `add_event_listener`、イベントの一覧、`request_id` の参照先です。
 - [設定リファレンス](config-ja.md): `llm()` の設定とリトライの方針です。
 - [応答のローカルキャッシュ](io_cache-ja.md): 同じリクエストでは API を呼ばず、保存済みの結果を返します（既定はオフ）。
