@@ -107,6 +107,6 @@ Only the shape "header name + scheme + key" is supported (Bearer, `x-api-key`, A
 
 ## Notes
 
-- There is no restriction on the scheme or host of `base_url`. API keys and message bodies are sent even to a plain-HTTP external host, so pass only trusted values and do not pass user input straight through ([security notes in the README](../README.md#security-notes)). Use HTTPS for hosted APIs.
+- There is no restriction on the scheme or host of `base_url`. API keys and message bodies are sent even to a plain-HTTP external host, so pass only trusted values and do not pass user input straight through ([Security notes](security.md)). Use HTTPS for hosted APIs.
 - Error messages do not include `base_url`. The `base_url` shown by `repr()` masks userinfo, as for the built-in providers.
 - A runnable sample: [`examples/register_provider.py`](../examples/register_provider.py)

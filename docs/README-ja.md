@@ -11,9 +11,11 @@ English: [README.md](README.md)
 | ページ | 内容 |
 |---|---|
 | [チュートリアル](tutorial-ja.md) / [Tutorial](tutorial.md) | インストールと API キー、最初の一問一答、モデルの切り替え、会話の続き、ストリーミング、呼び出しごとのオプション、非同期（`aask` / `achat` / `aask_stream`）、エラー処理、クライアントの再利用と閉じ方。ここから読んでください。 |
+| [モデルの指定方法](models-ja.md) / [Specifying a model](models.md) | `"<プロバイダー>:<モデル名>"` の指定例、プロバイダーごとの API キーの環境変数、ローカル LLM の接続先、モデル名の定数。 |
 | [API キーの取得方法](api-keys-ja.md) / [Getting an API key](api-keys.md) | プロバイダーごとに、キーをどこで発行するかと、このライブラリが読む環境変数の対応メモ。課金の方式（プリペイドかどうか）も添えています。 |
 | [API リファレンス](api-ja.md) / [API reference](api.md) | 公開 API の一覧。`llm()`、`LLM` のメソッドとその非同期版、戻り値の型（`ChatResult`、`ChatChunk`、`Usage`）、モジュールの関数、プロバイダークライアントと生レイヤーの `request()` / `request_stream()`、モデル名の定数、例外クラスとその `code` すべて。 |
-| [設定リファレンス](config-ja.md) / [Configuration reference](config.md) | `llm()` に渡せる設定（`timeout`、`max_retries`、`retry_read_timeout`、`retry_after_max`、`base_url`、`headers`、`lang` など）、どの失敗をリトライするかとその理由（リトライの方針）、本番で効いてくる設定（接続プール、TLS、プロキシ）。 |
+| [設定リファレンス](config-ja.md) / [Configuration reference](config.md) | `llm()` に渡せる設定（`timeout`、`max_retries`、`retry_read_timeout`、`retry_after_max`、`base_url`、`headers`、`lang` など）、どの失敗をリトライするかとその理由（リトライの方針）、呼び出しごとのタイムアウト、接続設定（接続プール、TLS、プロキシ）、本番で効いてくる設定。 |
+| [セキュリティ上の注意](security-ja.md) / [Security notes](security.md) | API キー、接続先、ファイル入力、LLM の応答とツール呼び出し、ログとキャッシュ、ローカルプロバイダー、依存パッケージの注意と、確認用のチェックリスト。 |
 
 ## 機能
 

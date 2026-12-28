@@ -28,13 +28,14 @@ m = llm(
 | 第 1 引数 | （必須） | `"<プロバイダー>:<モデル名>"`。最初の `:` で分割するので、モデル名に `:` や `/` を含んでもかまいません（例: `"openrouter:meta-llama/llama-4:free"`）。 |
 | `api_key` | 環境変数 | `OPENAI_API_KEY` / `OPENROUTER_API_KEY` / `ANTHROPIC_API_KEY` / `GEMINI_API_KEY`（なければ `GOOGLE_API_KEY`） / `XAI_API_KEY` / `MODEL_API_KEY`。見つからなければ `llm()` の時点で `LLMConfigError` になります。ローカルプロバイダーの `LMSTUDIO_API_KEY` / `OLLAMA_API_KEY` / `STRATA_API_KEY` は任意で、未設定でも既定の仮キーで接続できます。 |
 | `base_url` | 環境変数 → 既定値 | `OPENAI_BASE_URL` などで上書きできます。プロキシやゲートウェイを通すときに使います。スキームやホストの制限はありません。`http://` のホストにも API キーとリクエスト本文が送られるので、信頼できる値だけを渡し、利用者入力をそのまま渡さないでください。ホスト系の API では HTTPS を使ってください。 |
-| `timeout` | `600.0` | 1 回のリクエストのタイムアウト（秒）。接続のタイムアウトは 10 秒です。 |
+| `timeout` | `600.0` | 1 回のリクエストのタイムアウト（秒）。接続のタイムアウトは既定 10 秒です（[接続設定](#接続設定)の `connect_timeout`）。 |
 | `max_retries` | `2` | リトライの回数。`0` でリトライしません。 |
 | `retry_read_timeout` | `False` | `True` にすると、読み取りタイムアウトもリトライします（下の「リトライの方針」を参照）。 |
 | `retry_after_max` | `60.0` | `retry-after` ヘッダーに従って待つ秒数の上限。0 以上の有限の数を指定します。負の値・NaN・無限大は、クライアントの生成時や `set_config()` で `LLMConfigError`（`code="invalid_option"`）になります。 |
 | `headers` | `None` | すべてのリクエストに付ける追加ヘッダー（dict）。 |
 | `cache` | グローバル設定 | 応答のローカルキャッシュ。[io_cache-ja.md](io_cache-ja.md) を参照。 |
 | `log` | グローバル設定 | 入出力ログ。[io_logs-ja.md](io_logs-ja.md) を参照。 |
+| `connection` | グローバル設定 | 接続数、プロキシ、TLS など（dict）。[接続設定](#接続設定)を参照。 |
 | `lang` | 環境から判定 | エラーメッセージの言語（`"ja"` / `"en"`）。 |
 
 プロバイダー固有の設定もあります。Anthropic は `anthropic_version`（既定 `"2026-10-21"`）、OpenRouter は `app_url`（`HTTP-Referer` として送信）と `app_name`（`X-Title` として送信）を受け取ります。
@@ -64,6 +65,29 @@ m.set_config(retry_read_timeout=True, retry_after_max=10)
 ```
 
 非同期（`aask()` など）にも反映されます。
+
+## 呼び出しごとのタイムアウト
+
+`ask()` / `chat()` / `ask_stream()` / `chat_stream()`（非同期も同じ）は、キーワード引数 `timeout`（秒）でその呼び出しだけタイムアウトを変えられます。省略（`None`）するとクライアントの設定（既定 600 秒）を使います。
+
+```python
+text = m.ask("短い質問", timeout=30)
+```
+
+これは **操作ごとのタイムアウト** で、合計の期限ではありません（ストリームでは「次のデータが届くまでの時間」）。リトライ（既定 2 回）の分だけ全体の時間は延びます。この引数だけでは、同期コードで合計の期限を保証できません（データが届くたびに待ち時間がリセットされるため、`max_retries=0` にしても、特にストリームや少しずつ返る応答では全体の時間に上限がありません）。非同期コードで厳密な期限が必要なときは、`aask_stream()` の呼び出しだけではなく、ストリームを読み切る処理全体のコルーチンを `asyncio.wait_for()` で包んでください（通信は最初の反復で始まるため）。
+
+## 接続設定
+
+同時接続数やプロキシ、TLS のような接続まわりの設定は、`set_connection()` でプロセス全体に、`connection=` でインスタンスごとに指定できます。
+
+```python
+from llm_ai_api import llm, set_connection
+
+set_connection(max_connections=50, proxy="http://proxy.example:8080")  # プロセス全体
+m = llm("openai:gpt-6-luna", connection={"max_connections": 5})        # このインスタンスだけ差分
+```
+
+指定できるのは `max_connections`（既定 100）、`max_keepalive_connections`（既定 20）、`keepalive_expiry`（秒、既定 5.0）、`connect_timeout`（秒、既定 10.0）、`verify`（bool または CA のパス、既定 True）、`cert`（証明書のパスまたは組）、`proxy`（http/https の URL）です。設定はクライアント生成時に解決され、後から `set_connection()` を呼んでも既存のインスタンスには影響しません。`set_connection()` は置き換え式で、引数なしで呼ぶと既定に戻ります。
 
 ## 本番環境での設定
 

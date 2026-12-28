@@ -107,6 +107,6 @@ llm("ds:deepseek-chat")
 
 ## 注意点
 
-- `base_url` のスキームやホストに制限はありません。平文 HTTP の外部ホストにも API キーと本文を送るので、信頼できる値だけを渡し、利用者の入力をそのまま渡さないでください（[README のセキュリティ上の注意](../README-ja.md#セキュリティ上の注意)）。ホスト型の API では HTTPS を使ってください。
+- `base_url` のスキームやホストに制限はありません。平文 HTTP の外部ホストにも API キーと本文を送るので、信頼できる値だけを渡し、利用者の入力をそのまま渡さないでください（[セキュリティ上の注意](security-ja.md)）。ホスト型の API では HTTPS を使ってください。
 - エラーメッセージには `base_url` を出しません。`repr()` に出る `base_url` は、組み込みと同じく userinfo をマスクします。
 - 実行できるサンプル: [`examples/register_provider.py`](../examples/register_provider.py)

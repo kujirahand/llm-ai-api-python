@@ -30,7 +30,7 @@ Set environment variables for the providers you use. For local LLMs, set them wh
 export OPENAI_API_KEY="sk-..."
 ```
 
-You can also pass a key directly with `llm(..., api_key="...")`, but environment variables are recommended so the key stays out of your code.
+You can also pass a key directly with `llm(..., api_key="...")`, but environment variables are recommended so the key stays out of your code. See [Security notes](security.md) for handling keys and other safety advice.
 
 See [Getting an API key](api-keys.md) for how to obtain each provider's key.
 
@@ -320,10 +320,11 @@ It is fine to stop a stream early. When the stream object is discarded or closed
 
 If you forget to close an instance, resources are released at process exit or during garbage collection. However, a long-running process can keep connections and file descriptors open, so close instances explicitly. A closed `LLM` cannot be reused; create a new one instead. For example, create a new `llm()` for each `asyncio.run()` call.
 
-For production deployments where you need to change the number of concurrent connections, a proxy, or TLS settings, see "Connection settings" (`set_connection()` and `connection=`) in the README.
+For production deployments where you need to change the number of concurrent connections, a proxy, or TLS settings, see ["Connection settings" in the configuration reference](config.md#connection-settings) (`set_connection()` and `connection=`).
 
 ## 10. Next steps
 
+- [Security notes](security.md): check these before you release an application.
 - [Events](events.md): `add_event_listener`, the event list, and where to read `request_id`.
 - [Configuration reference](config.md): `llm()` settings and the retry policy.
 - [Local response cache](io_cache.md): repeat requests return the stored result without calling the API (off by default).
