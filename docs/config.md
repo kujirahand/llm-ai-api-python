@@ -28,13 +28,14 @@ m = llm(
 | first argument | (required) | `"<provider>:<model>"`. Split at the first `:`, so model names may contain `:` and `/` (e.g. `"openrouter:meta-llama/llama-4:free"`). |
 | `api_key` | environment variable | `OPENAI_API_KEY` / `OPENROUTER_API_KEY` / `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) / `XAI_API_KEY` / `MODEL_API_KEY`. If none is found, `llm()` raises `LLMConfigError`. The local providers' `LMSTUDIO_API_KEY` / `OLLAMA_API_KEY` / `STRATA_API_KEY` are optional; without them, a built-in placeholder key is used. |
 | `base_url` | environment variable → default | Can be overridden with `OPENAI_BASE_URL` and so on. Use it to go through a proxy or gateway. There is no restriction on the scheme or host. The API key and the request body are sent even to a plain `http://` host, so pass only trusted values and do not forward user input as-is. Prefer HTTPS for hosted APIs. |
-| `timeout` | `600.0` | Timeout for one request (seconds). The connect timeout is 10 seconds. |
+| `timeout` | `600.0` | Timeout for one request (seconds). The connect timeout is 10 seconds by default (`connect_timeout` in [Connection settings](#connection-settings)). |
 | `max_retries` | `2` | Number of retries. `0` disables retries. |
 | `retry_read_timeout` | `False` | When `True`, read timeouts are retried too (see "Retry policy" below). |
 | `retry_after_max` | `60.0` | Upper limit (seconds) on how long to wait when following a `retry-after` header. Must be a finite number of 0 or more; negative values, NaN, and infinity raise `LLMConfigError` (`code="invalid_option"`) when the client is created or in `set_config()`. |
 | `headers` | `None` | Extra headers sent with every request (dict). |
 | `cache` | global setting | Local response cache. See [io_cache.md](io_cache.md). |
 | `log` | global setting | Input/output logs. See [io_logs.md](io_logs.md). |
+| `connection` | global setting | Connection limits, proxy, TLS and so on (dict). See [Connection settings](#connection-settings). |
 | `lang` | detected from the environment | Error message language (`"ja"` / `"en"`). |
 
 There are provider-specific settings too: Anthropic takes `anthropic_version` (default `"2026-10-21"`), and OpenRouter takes `app_url` (sent as `HTTP-Referer`) and `app_name` (sent as `X-Title`).
@@ -64,6 +65,29 @@ m.set_config(retry_read_timeout=True, retry_after_max=10)
 ```
 
 The change also applies to the async methods (`aask()` and so on).
+
+## Per-call timeout
+
+`ask()` / `chat()` / `ask_stream()` / `chat_stream()` (and the async variants) take a keyword argument `timeout` (seconds) that overrides the timeout for that call only. If omitted (`None`), the client's setting is used (default 600 seconds).
+
+```python
+text = m.ask("A short question", timeout=30)
+```
+
+This is a **per-operation timeout**, not a total deadline (for a stream, it is the time to wait for the next data). Retries (2 by default) extend the total time. This parameter alone cannot guarantee a total deadline in sync code: the wait resets whenever data arrives, so even with `max_retries=0` the total time is unbounded, especially for streams and slow-drip responses. In async code, if you need a hard deadline, wrap the coroutine that consumes the whole stream in `asyncio.wait_for()`, not just the `aask_stream()` call, because the request only starts at the first iteration.
+
+## Connection settings
+
+Connection-level settings such as the number of concurrent connections, a proxy, or TLS options can be set process-wide with `set_connection()`, or per instance with `connection=`.
+
+```python
+from llm_ai_api import llm, set_connection
+
+set_connection(max_connections=50, proxy="http://proxy.example:8080")  # process-wide
+m = llm("openai:gpt-6-luna", connection={"max_connections": 5})        # per-instance override
+```
+
+The available keys are `max_connections` (default 100), `max_keepalive_connections` (default 20), `keepalive_expiry` (seconds, default 5.0), `connect_timeout` (seconds, default 10.0), `verify` (bool or a CA path, default True), `cert` (a certificate path or pair), and `proxy` (an http/https URL). Settings are resolved when the client is created; calling `set_connection()` later does not affect existing instances. `set_connection()` replaces the whole setting, and calling it with no arguments restores the defaults.
 
 ## Production settings
 

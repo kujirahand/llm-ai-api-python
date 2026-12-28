@@ -158,6 +158,8 @@ llm-ai-api-python/
 │   ├── api-ja.md        # 同（日本語）
 │   ├── api-keys.md      # プロバイダーごとの API キーの取得方法（英語）
 │   ├── api-keys-ja.md   # 同（日本語）
+│   ├── models.md        # モデルの指定方法とプロバイダー一覧（英語）
+│   ├── models-ja.md     # 同（日本語）
 │   ├── tools.md         # ツール呼び出しと thinking（tools=）（英語）
 │   ├── tools-ja.md      # 同（日本語）
 │   ├── structured.md    # 構造化出力（schema=）（英語）
@@ -172,6 +174,8 @@ llm-ai-api-python/
 │   ├── events-ja.md     # 同（日本語）
 │   ├── config.md        # 設定リファレンスとリトライの方針（英語）
 │   ├── config-ja.md     # 同（日本語）
+│   ├── security.md      # セキュリティ上の注意（英語）
+│   ├── security-ja.md   # 同（日本語）
 │   ├── cache.md         # プロンプトキャッシュの使い方（英語）
 │   ├── cache-ja.md      # 同（日本語）
 │   ├── io_cache.md      # 応答のローカルキャッシュ（英語）
