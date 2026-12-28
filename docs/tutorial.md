@@ -241,6 +241,8 @@ asyncio.run(main())
 - Close it with `async with` (or `await m.aclose()`). A closed `LLM` cannot be reused.
 - Create a new `llm()` for each `asyncio.run()`.
 - Calling the sync `ask()` / `chat()` / `ask_stream()` / `chat_stream()` inside async code blocks the whole event loop. Always use `aask()` / `achat()` / `aask_stream()` / `achat_stream()` there.
+- `aask_stream()` / `achat_stream()` start the request at the first iteration (when `async for` starts), so connection and HTTP errors are raised there. The sync versions raise them when called.
+- Only the methods of `llm()` are async. There are no async provider clients or raw layer (`request()`).
 
 ## 8. Handle errors
 
@@ -260,7 +262,7 @@ except LLMError as e:
 
 `APIStatusError` is a subclass of `LLMError`, so list it first.
 
-Every exception has a language-independent `code` attribute (e.g. `"missing_api_key"`). Check `code` rather than the message text, which changes with translation.
+Every exception has a language-independent `code` attribute (e.g. `"missing_api_key"`). Check `code` rather than the message text, which changes with translation. The message language (English / Japanese) is detected from the environment, and you can also set it with `set_language("en")` or `llm(..., lang="en")` ([Error message language](config.md#error-message-language)).
 
 Failed requests are retried automatically, up to `max_retries` times (2 by default). Only connection-stage failures (the request never reached the server) and HTTP 408 / 409 / 429 / 5xx are retried. Credit and quota errors (`InsufficientCreditsError`, including OpenAI `insufficient_quota` and spend-limit codes, and Anthropic `enforced_spend_limit_reached`) are not retried. Failures after the request was sent, such as read timeouts, are not retried (to avoid running and paying for the same generation twice). In latency-sensitive services, consider `llm(..., max_retries=0)` or a short `timeout`. See the [configuration reference](config.md) for details.
 
@@ -325,6 +327,10 @@ For production deployments where you need to change the number of concurrent con
 ## 10. Next steps
 
 - [Security notes](security.md): check these before you release an application.
+- [Tool calls and thinking](tools.md): pass `tools=` to `chat()` to let the LLM use functions, and read the reasoning text.
+- [Structured output](structured.md): get JSON in a fixed shape with `schema=`.
+- [Image input and audio transcription](multimodal.md): how to use `images=` and `transcribe()`.
+- [Embeddings](embeddings.md): convert text into vectors with `embed()`.
 - [Events](events.md): `add_event_listener`, the event list, and where to read `request_id`.
 - [Configuration reference](config.md): `llm()` settings and the retry policy.
 - [Local response cache](io_cache.md): repeat requests return the stored result without calling the API (off by default).

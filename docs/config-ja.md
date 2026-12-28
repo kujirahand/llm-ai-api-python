@@ -36,7 +36,7 @@ m = llm(
 | `cache` | グローバル設定 | 応答のローカルキャッシュ。[io_cache-ja.md](io_cache-ja.md) を参照。 |
 | `log` | グローバル設定 | 入出力ログ。[io_logs-ja.md](io_logs-ja.md) を参照。 |
 | `connection` | グローバル設定 | 接続数、プロキシ、TLS など（dict）。[接続設定](#接続設定)を参照。 |
-| `lang` | 環境から判定 | エラーメッセージの言語（`"ja"` / `"en"`）。 |
+| `lang` | 環境から判定 | エラーメッセージの言語（`"ja"` / `"en"`）。[エラーメッセージの言語](#エラーメッセージの言語)を参照。 |
 
 プロバイダー固有の設定もあります。Anthropic は `anthropic_version`（既定 `"2026-10-21"`）、OpenRouter は `app_url`（`HTTP-Referer` として送信）と `app_name`（`X-Title` として送信）を受け取ります。
 
@@ -88,6 +88,21 @@ m = llm("openai:gpt-6-luna", connection={"max_connections": 5})        # この�
 ```
 
 指定できるのは `max_connections`（既定 100）、`max_keepalive_connections`（既定 20）、`keepalive_expiry`（秒、既定 5.0）、`connect_timeout`（秒、既定 10.0）、`verify`（bool または CA のパス、既定 True）、`cert`（証明書のパスまたは組）、`proxy`（http/https の URL）です。設定はクライアント生成時に解決され、後から `set_connection()` を呼んでも既存のインスタンスには影響しません。`set_connection()` は置き換え式で、引数なしで呼ぶと既定に戻ります。
+
+## エラーメッセージの言語
+
+エラーメッセージは日本語と英語に対応しています。言語は環境変数 `LLM_AI_API_LANG`、`LANGUAGE` / `LC_ALL` / `LC_MESSAGES` / `LANG` の順に判定し、判定できなければ英語です。明示的に指定することもできます。
+
+```python
+from llm_ai_api import llm, set_language
+
+set_language("ja")                       # プロセス全体
+m = llm("openai:gpt-6-luna", lang="en")  # モデルごと
+```
+
+`set_language()` はプロセス全体の設定です。他のスレッドや、すでに作成済みのインスタンスが例外を出すときのメッセージの言語も変わります（生成時に設定を解決する `set_cache()` / `set_log()` とは異なります）。インスタンスごとに言語を変えたいときは `lang=` を使ってください。
+
+すべての例外は、言語に依存しない `code`（例: `"missing_api_key"`）を持っています。メッセージの文面ではなく `code` で判定してください。API 自身が返したメッセージは翻訳しません。
 
 ## 本番環境での設定
 
