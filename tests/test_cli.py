@@ -54,6 +54,7 @@ FAKE = """\
              "modelUsage": {{"claude-haiku-5-5": {{}}}}}})
     elif name == "codex":
         if mode == "early-error":
+            out({{"type": "error", "message": "Reconnecting... 1/5"}})
             out({{"type": "error", "message": "early failure"}})
             sys.exit(1)
         if bad:

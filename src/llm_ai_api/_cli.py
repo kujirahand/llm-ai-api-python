@@ -309,9 +309,11 @@ class _Codex(_Command):
         events = _json_lines(output.stdout)
         done = any(e.get("type") == "turn.completed" for e in events)
         if output.status != 0 or not done:
-            # A failure before the turn starts may only have the top-level "error" event.
-            errors = [_dict(e.get("error")).get("message") for e in events if e.get("type") == "turn.failed"]
-            errors += [e.get("message") for e in events if e.get("type") == "error"]
+            # A failure before the turn starts may only have top-level "error" events. The
+            # last one counts: earlier ones can be progress such as "Reconnecting... 1/5".
+            latest = events[::-1]
+            errors = [_dict(e.get("error")).get("message") for e in latest if e.get("type") == "turn.failed"]
+            errors += [e.get("message") for e in latest if e.get("type") == "error"]
             raise _Failed(next((str(m) for m in errors if m), "") or _last_line(output.stderr))
         return {"events": events}
 
