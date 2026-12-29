@@ -64,7 +64,7 @@ class _Job:
         self._proc: Optional["subprocess.Popen[bytes]"] = None
         self._cancelled = False
 
-    def run(self, args: List[str], folder: str, text: str, timeout: float) -> _Output:
+    def run(self, args: List[str], folder: str, text: str, timeout: Optional[float]) -> _Output:
         env = {k: v for k, v in os.environ.items() if k.upper() not in API_VARIABLES}
         with self._lock:
             if self._cancelled:
@@ -135,7 +135,7 @@ class _Command:
 class _Call:
     """One question: finds the command, checks the login and runs it in a temporary directory."""
 
-    def __init__(self, cli: _Command, provider: str, lang: Optional[str], timeout: float, job: _Job) -> None:
+    def __init__(self, cli: _Command, provider: str, lang: Optional[str], timeout: Optional[float], job: _Job) -> None:
         self.cli = cli
         self.provider = provider
         self.lang = lang
@@ -151,31 +151,33 @@ class _Call:
             raise self.config_error("cli_not_found")
         self.path = os.path.abspath(path)  # the working directory changes below
         model_args = [] if model == DEFAULT_MODEL else ["--model=" + model]
-        with tempfile.TemporaryDirectory(prefix="llm-ai-api-", ignore_cleanup_errors=True) as folder:
-            self.folder = folder
-            try:
+        try:
+            with tempfile.TemporaryDirectory(prefix="llm-ai-api-", ignore_cleanup_errors=True) as folder:
+                self.folder = folder
                 # Checked on every call: the user may switch accounts at any time.
                 self.cli.check_login(self)
                 return self.cli.query(self, model_args, system, prompt)
-            except subprocess.TimeoutExpired as e:
-                raise APITimeoutError(
-                    t("cli_timeout", self.lang, command=self.cli.command),
-                    code="timeout",
-                    provider=self.provider,
-                    latency=time.monotonic() - self.started,
-                ) from e
-            except (OSError, _Failed) as e:
-                raise LLMError(
-                    t("cli_error", self.lang, command=self.cli.command, detail=str(e) or "unknown error"),
-                    code="cli_error",
-                ) from e
+        except subprocess.TimeoutExpired as e:
+            raise APITimeoutError(
+                t("cli_timeout", self.lang, command=self.cli.command),
+                code="timeout",
+                provider=self.provider,
+                latency=time.monotonic() - self.started,
+            ) from e
+        except (OSError, _Failed) as e:
+            raise LLMError(
+                t("cli_error", self.lang, command=self.cli.command, detail=str(e) or "unknown error"),
+                code="cli_error",
+            ) from e
 
     def run(self, args: List[str], text: str = "", limit: Optional[float] = None) -> _Output:
         """Run the command within what is left of the timeout (at most `limit` seconds)."""
-        left = max(self.timeout - (time.monotonic() - self.started), 0.0)
-        return self.job.run(
-            [self.path] + args, self.folder, text, left if limit is None else min(left, limit)
-        )
+        if self.timeout is not None:  # None: no limit, as for the HTTP providers
+            left = self.timeout - (time.monotonic() - self.started)
+            if left <= 0:  # do not start a command only to kill it
+                raise subprocess.TimeoutExpired(self.cli.command, self.timeout)
+            limit = left if limit is None else min(left, limit)
+        return self.job.run([self.path] + args, self.folder, text, limit)
 
     def write(self, name: str, text: str) -> str:
         path = os.path.join(self.folder, name)
@@ -307,8 +309,10 @@ class _Codex(_Command):
         events = _json_lines(output.stdout)
         done = any(e.get("type") == "turn.completed" for e in events)
         if output.status != 0 or not done:
+            # A failure before the turn starts may only have the top-level "error" event.
             errors = [_dict(e.get("error")).get("message") for e in events if e.get("type") == "turn.failed"]
-            raise _Failed(str(errors[-1]) if errors and errors[-1] else _last_line(output.stderr))
+            errors += [e.get("message") for e in events if e.get("type") == "error"]
+            raise _Failed(next((str(m) for m in errors if m), "") or _last_line(output.stderr))
         return {"events": events}
 
     def parse(self, raw: Dict[str, Any]) -> ChatResult:
@@ -394,11 +398,14 @@ class _CLIStream:
         self.result: Optional[ChatResult] = None  # set at the end, as for other streams
         self.request_id = result.request_id
         self.retries = result.retries
+        self._closed = False
 
     def __iter__(self) -> "_CLIStream":
         return self
 
     def __next__(self) -> ChatChunk:
+        if self._closed:
+            raise StopIteration
         chunk, self._chunk = self._chunk, None
         if chunk is None:
             self.result = self._answer
@@ -415,10 +422,12 @@ class _CLIStream:
             raise StopAsyncIteration from None
 
     def close(self) -> None:
-        """Nothing to release: the command has already ended."""
+        """Stop the stream (the command has already ended, so there is nothing to release)."""
+        self._closed = True
 
     async def aclose(self) -> None:
-        """Nothing to release: the command has already ended."""
+        """Same as `close()`."""
+        self.close()
 
 
 class _NoHTTP:
@@ -441,7 +450,7 @@ class _CLIMixin:
     supports_models = False
     supports_embeddings = False
     lang: Optional[str]
-    timeout: float
+    timeout: Optional[float]
 
     def __init__(self, **options: Any) -> None:
         # Ignoring these would silently use the plan instead of the key or server given.

@@ -33,7 +33,7 @@ You can use `ask()` / `chat()` / `ask_stream()` / `chat_stream()` and their asyn
 |---|---|
 | Conversation history | A history of two or more messages is sent as JSON in a single question |
 | Streaming | Text does not arrive bit by bit. The finished answer arrives in one piece |
-| `timeout` | The limit for the whole call (600 seconds by default). When it passes, the command is stopped and `APITimeoutError` is raised |
+| `timeout` | The limit for the whole call (600 seconds by default; `timeout=None` in `llm()` means no limit). When it passes, the command is stopped and `APITimeoutError` is raised |
 | `max_tokens` / `temperature` | Ignored, because the commands have no such options |
 | Retry settings such as `max_retries`, and `connection` | Ignored. The library does not retry |
 | `api_key` / `base_url` / `headers`, `extra`, `tools=`, `schema=`, `images=`, `request()` | Not supported. They raise `LLMConfigError` (`code="unsupported_option"`) |
