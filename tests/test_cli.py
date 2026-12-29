@@ -27,7 +27,11 @@ FAKE = """\
     def out(value):
         print(json.dumps(value))
     if args == ["auth", "status"]:
-        out({{"loggedIn": mode != "logout", "authMethod": "api_key" if mode == "apikey" else "claude.ai"}})
+        if mode == "badstatus":
+            print("not JSON")
+            sys.exit(0)
+        method = {{"apikey": "api_key", "oauth": "oauth_token"}}.get(mode, "claude.ai")
+        out({{"loggedIn": mode != "logout", "authMethod": method}})
         sys.exit(1 if mode == "logout" else 0)
     if args == ["login", "status"]:
         print("Logged in using " + ("an API key" if mode == "apikey" else "ChatGPT"), file=sys.stderr)
@@ -49,6 +53,10 @@ FAKE = """\
                        "cache_creation_input_tokens": 645}},
              "modelUsage": {{"claude-haiku-5-5": {{}}}}}})
     elif name == "codex":
+        if mode == "early-error":
+            out({{"type": "error", "message": "Reconnecting... 1/5"}})
+            out({{"type": "error", "message": "early failure"}})
+            sys.exit(1)
         if bad:
             out({{"type": "turn.failed", "error": {{"message": "bad model"}}}})
         else:
@@ -196,7 +204,41 @@ class CLITest(FakeCommands, unittest.TestCase):
                 with self.subTest(provider=provider, mode=mode):
                     self.set_mode(mode)
                     self.assertCode(code, llm(provider + ":m1").ask, "q")
+        self.set_mode("badstatus")
+        self.assertCode("cli_login_unknown", llm("claude-code:m1").ask, "q")
         self.assertEqual(self.calls(), [])
+        self.set_mode("oauth")  # a plan token made by `claude setup-token`
+        self.assertEqual(llm("claude-code:m1").ask("q"), "pong")
+
+    def test_codex_error_before_the_turn(self):
+        self.set_mode("early-error")
+        error = self.assertCode("cli_error", llm("codex:m1", lang="en").ask, "q")
+        self.assertTrue(str(error).endswith("failed: early failure"), str(error))
+
+    def test_temporary_folder_error(self):
+        with mock.patch("tempfile.mkdtemp", side_effect=OSError("disk full")):
+            self.assertCode("cli_error", llm("codex:m1").ask, "q")
+
+    def test_no_timeout(self):
+        for provider in PROVIDERS:
+            with self.subTest(provider):
+                self.assertEqual(llm(provider + ":m1", timeout=None).ask("q"), "pong")
+
+    def test_used_up_timeout_starts_nothing(self):
+        with mock.patch("subprocess.Popen") as popen:
+            self.assertCode("timeout", llm("claude-code:m1").ask, "q", timeout=0)
+        popen.assert_not_called()
+
+    def test_closed_client_stream(self):
+        client = llm("claude-code:m1").client
+        stream = client.stream_chat("m1", MESSAGES)
+        stream.close()
+        self.assertEqual(list(stream), [])
+        self.assertIsNone(stream.result)
+        stream = client.stream_chat("m1", MESSAGES)
+        self.assertEqual([chunk.text for chunk in stream], ["pong"])
+        stream.close()
+        self.assertEqual(stream.result.text, "pong")
 
     def test_command_error(self):
         self.set_mode("error")
@@ -260,11 +302,18 @@ class AsyncCLITest(FakeCommands, unittest.IsolatedAsyncioTestCase):
                 await m._get_async_client().request("/x", {})
             self.assertEqual(ctx.exception.code, "unsupported_option")
 
+    async def test_closed_client_stream(self):
+        async with llm("codex:m1") as m:
+            stream = await m._get_async_client().stream_chat("m1", MESSAGES)
+            await stream.aclose()
+            self.assertEqual([chunk async for chunk in stream], [])
+            self.assertIsNone(stream.result)
+
     async def test_cancel_kills_the_command(self):
         self.set_mode("slow")
         async with llm("claude-code:m1") as m:
             task = asyncio.create_task(m.aask("q"))
-            while not self.calls():
+            while not self.calls() and not task.done():
                 await asyncio.sleep(0.05)
             task.cancel()
             with self.assertRaises(asyncio.CancelledError):

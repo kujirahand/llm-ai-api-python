@@ -33,7 +33,7 @@ print(m.ask("可愛い犬の名前を考えて"))
 |---|---|
 | 会話履歴 | 履歴が 2 件以上のときは、JSON にまとめて 1 つの質問として送ります |
 | ストリーミング | 少しずつは届きません。完成した答えが 1 回で届きます |
-| `timeout` | 呼び出し全体の制限時間です（既定 600 秒）。過ぎるとコマンドを終了させ、`APITimeoutError` になります |
+| `timeout` | 呼び出し全体の制限時間です（既定 600 秒、`llm()` の `timeout=None` で無制限）。過ぎるとコマンドを終了させ、`APITimeoutError` になります |
 | `max_tokens` / `temperature` | コマンドに指定する方法がないので、無視します |
 | `max_retries` などのリトライ設定、`connection` | 無視します。ライブラリはリトライしません |
 | `api_key` / `base_url` / `headers`、`extra`、`tools=`、`schema=`、`images=`、`request()` | 対応していません。`LLMConfigError`（`code="unsupported_option"`）になります |
