@@ -42,6 +42,9 @@ class ProviderPairsTest(unittest.TestCase):
                 "strata",
                 "anthropic",
                 "claude",
+                "claude-code",
+                "codex",
+                "agy",
             },
         )
 
@@ -77,6 +80,8 @@ class ProviderPairsTest(unittest.TestCase):
 class ProviderPairsAsyncTest(unittest.IsolatedAsyncioTestCase):
     async def test_lazy_async_client_uses_registered_pair(self):
         for name, (sync, async_client) in _PROVIDER_PAIRS.items():
+            if name in ("claude-code", "codex", "agy"):
+                continue  # no HTTP; see test_cli.py
             rec = FreshRecorder(lambda reply=_reply_for(name): json_response(reply))
             m = llm("%s:demo-model" % name, api_key="k", transport=rec.transport)
             self.assertIsInstance(m.client, sync)

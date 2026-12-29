@@ -83,6 +83,10 @@ By default, `lmstudio` / `ollama` / `strata` connect to a fixed port over plain 
 - Tokens and authenticating proxies do not verify the server's authenticity.
 - Before exposing a server to your LAN, also read the notes on each page ([LM Studio](local_llm-lmstudio.md#notes), [Ollama](local_llm-ollama.md#notes), [Strata](local_llm-strata.md#notes)).
 
+## Subscription providers
+
+`claude-code` / `codex` / `agy` start agent commands that can also work on files, with restrictions. `agy` keeps some tools and your personal settings active, so do not pass it text you do not trust. The commands are looked up on PATH, so do not put untrusted folders on it. See [Using your subscription](subscription.md#safety-restrictions).
+
 ## Dependencies
 
 The only direct dependency is `httpx`. A current `pip install` also resolves patched versions of the packages `httpx` uses. If another package pins older versions, use at least the following.

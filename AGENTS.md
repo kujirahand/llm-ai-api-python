@@ -18,6 +18,7 @@ print(luna.ask(question))  # ポチ
 
 - 公式 SDK は仕様変更・メジャーアップデートで動かなくなることがある。本パッケージは **HTTP の JSON をほぼそのまま送受信する** ことで、長期間安定して動くことを最優先にする。
 - 「便利さ」より「壊れにくさ」と「透明性」を優先する。抽象化は最小限にとどめ、利用者がいつでも生の JSON にアクセスできるようにする。
+- 例外として、サブスクの範囲で使うための `claude-code` / `codex` / `agy` だけは、HTTP ではなく各社の公式コマンドを起動する（#162。5.2 を参照）。
 
 ## 2. 基本方針（設計原則）
 
@@ -49,6 +50,9 @@ print(luna.ask(question))  # ポチ
 | LM Studio | `lmstudio` | `POST http://localhost:1234/v1/chat/completions`（ローカルサーバー、OpenAI 互換） | API キー任意（未指定時は `lm-studio` を送る。`$LMSTUDIO_API_KEY` で上書き可） |
 | Ollama | `ollama` | `POST http://localhost:11434/v1/chat/completions`（ローカルサーバー、OpenAI 互換） | API キー任意（未指定時は `ollama` を送る。`$OLLAMA_API_KEY` で上書き可） |
 | Strata | `strata` | `POST http://127.0.0.1:47831/v1/chat/completions`（ローカルサーバー、OpenAI 互換。Strata が共有オフで待ち受けるポート） | API キー任意（未指定時は `local` を送る。`$STRATA_API_KEY` で上書き可） |
+| Claude Code | `claude-code` | `claude` コマンドを起動（HTTP は使わない） | `claude auth login`（サブスク） |
+| Codex CLI | `codex` | `codex` コマンドを起動（同上） | `codex login`（ChatGPT のサブスク） |
+| Antigravity CLI | `agy` | `agy` コマンドを起動（同上） | `agy login`（Google のサブスク） |
 
 - 共通インターフェイス `llm()` によるテキストの一問一答・ストリーミング
 - 共通インターフェイス（`llm()` / `LLM`）の非同期版 `aask()` / `achat()` / `aask_stream()` / `achat_stream()`（内部実装のみで、プロバイダークライアントと生レイヤーの非同期版は公開しない。5.2 を参照）
@@ -97,6 +101,7 @@ llm-ai-api-python/
 │       ├── _structured.py   # 構造化出力 schema= の解釈・正規化・検証（内部。LLM 層だけが使う）
 │       ├── _tools.py        # tools= の検証・写像、tool_results()、tool_calls の引数パース（内部。types / errors / lang だけに依存）
 │       ├── _embeddings.py   # embed() の引数検査・ボディ生成・応答パース（内部。LLM 層だけが使う）
+│       ├── _cli.py          # 公式コマンド（claude / codex / agy）を起動するプロバイダー（内部。同期・非同期とも。httpx は使わない）
 │       ├── _media.py        # ask 系 images= の検査・読み込み・プロバイダー形式への組み立て（内部。LLM 層だけが使う）
 │       ├── openai.py        # OpenAIClient
 │       ├── openrouter.py    # OpenRouterClient（OpenAI 互換部分を共有）
@@ -145,6 +150,7 @@ llm-ai-api-python/
 │   ├── test_multimodal.py    # ask 系の images=（#58）
 │   ├── test_transcribe.py    # transcribe() / atranscribe() と生レイヤーの multipart（#58）
 │   ├── test_embeddings.py    # embed() / aembed()（#156）
+│   ├── test_cli.py           # claude-code / codex / agy（偽のコマンドを起動する）（#162）
 │   ├── test_hardening.py     # キャッシュのファイル権限・WAL・サイズ上限・一括 XOR（#33）
 │   ├── test_contract_replay.py # HTTP 応答記録の同期・非同期再生（#127）
 │   ├── test_sansio.py        # sans-I/O 核（RetryMachine・記録クラス）の単体テスト（#137）
@@ -160,6 +166,8 @@ llm-ai-api-python/
 │   ├── api-keys-ja.md   # 同（日本語）
 │   ├── models.md        # モデルの指定方法とプロバイダー一覧（英語）
 │   ├── models-ja.md     # 同（日本語）
+│   ├── subscription.md  # サブスクの範囲で使う（claude-code / codex / agy）（英語）
+│   ├── subscription-ja.md # 同（日本語）
 │   ├── tools.md         # ツール呼び出しと thinking（tools=）（英語）
 │   ├── tools-ja.md      # 同（日本語）
 │   ├── structured.md    # 構造化出力（schema=）（英語）
@@ -273,6 +281,13 @@ async with llm("openai:gpt-6-luna") as m:
 - 画像入力（#58）: `ask()` / `ask_stream()` / `aask()` / `aask_stream()`（旧名 `stream()` / `astream()` も）はキーワード専用の `images=None` を受け取る（`chat()` 系にはない。新しい公開名は増やさない）。要素はファイルのパス（`str` / `os.PathLike`）、画像の `bytes`、`http(s)://` で始まる URL 文字列で、リストで渡す。`None` または空なら従来と完全に同じ（content は文字列、キャッシュキーも不変）。非空なら user メッセージの content を `[{"type": "text", ...}, 画像パート...]`（指定順）にする。形式は LLM 層（`_media.py`）で組み立て、プロバイダー層・生レイヤーは無変換: OpenAI 系（`openai` / `openrouter` / `google` / `grok` / `muse`）は `image_url`（data URL または URL）、Anthropic は `image` の `source`（`base64` または `url`）。media type は先頭バイトのシグネチャ（PNG / JPEG / GIF / WEBP）、だめなら拡張子で判定し、不明・読めないファイル・リストでない `images`・不正な要素・文字列でない prompt（messages のリスト）との併用は `LLMConfigError(code="invalid_media")`。独自の件数・サイズ上限は設けない（意図的。#88。巨大なファイルはメモリを圧迫しうるので、アプリ側でサイズを確認し、信頼できないパスやアップロードをそのまま渡さないこと）。非同期はファイル読み込みだけ `asyncio.to_thread()` で行い、`aask_stream()` は引数の形を呼び出し時に検査して、ファイルは最初の反復で読む。利用者向けの説明は docs/multimodal.md / multimodal-ja.md。
 - 音声の文字起こし（#58）: `LLM.transcribe(file, *, extra=None, timeout=None) -> str` / `atranscribe()`。`file` はパス（`str` / `os.PathLike`）または音声の `bytes`。**OpenAI のみ**で、他のプロバイダーは通信せずに `LLMConfigError(code="unsupported_modality")`。`/audio/transcriptions` へ multipart で送る（`model`、`response_format="json"`、ファイル `file`）。`extra` はフォームフィールドに展開する（スカラーは文字列化、bool は `true` / `false`、リスト・タプルは `キー[]` の繰り返し、`None` は省略、展開できない値は `invalid_media`）。形式は `_media.py` でシグネチャ（WAV / MP3 / FLAC / OGG / WEBM / M4A）→ 拡張子の順に判定し、パスはファイル名をそのまま、`bytes` は `audio.<拡張子>` を送る。判定不能・読めない・型違いは `invalid_media`。応答の `text`（文字列でなければ `invalid_json_response`）を返す。`chat()` の仕組みを通さず `client.request()` を直接使うため、キャッシュ・入出力ログ・singleflight の対象外（イベントは生レイヤーのもの）。非同期はファイル読み込みだけ `asyncio.to_thread()`。生レイヤーの `request()` は `files={フィールド名: (ファイル名, bytes, media_type)}` と `form_data=[(名前, 値), ...]` を受け取れる（同期・非同期とも。指定時は `body` が `None` でなければ `LLMConfigError(code="invalid_option")`。JSON の `Content-Type` は付けず httpx が boundary 付きで付ける。リトライごとに作り直す）。利用者向けの説明は docs/multimodal.md / multimodal-ja.md。
 - 埋め込み（#156）: `LLM.embed(input, *, dimensions=None, extra=None, timeout=None) -> EmbeddingResult` / `aembed()`。`input` は文字列または空でない文字列のシーケンス。`client.request("/embeddings", body)` を 1 回だけ呼ぶ（自動分割しない）。ボディは `model` / `input` と、指定時だけ `dimensions`。`extra` が最後に勝つ。`llm()` の既定値（`system` / `extra` など）はチャット用なので使わない。`EmbeddingResult` は `embeddings`（入力順）/ `model` / `usage` / `raw` と、先頭を返すプロパティ `embedding`。`index` 順に並べ（無ければ並び順）、件数違い・`index` の重複や範囲外・次元の不揃い・有限の数値でない要素（base64 を含む）は `LLMError(code="invalid_json_response")`。期待する件数は送信前に確定する（`extra` のリストは呼び出し元と共有しているため）。引数の誤りは `LLMConfigError(code="invalid_option")`。クラス属性 `supports_embeddings`（既定 True、Anthropic 形式は False）で判定し、False なら通信せずに `unsupported_modality`。`grok` / `muse` / `strata` は `/embeddings` の有無が未確認だが、止めずに送る。正規化・類似度計算・検索文と文書の区別の共通化はしない。キャッシュ・入出力ログの対象外。利用者向けの説明は docs/embeddings.md / embeddings-ja.md。
+- サブスク用のプロバイダー（#162）: `claude-code` / `codex` / `agy` は、公式コマンドを `subprocess` で 1 回ずつ起動する（`_cli.py`）。API キーは使わない。利用者向けの説明は docs/subscription.md / subscription-ja.md。
+  - 構成: `CLIClient` / `_AsyncCLIClient` が `BaseClient` / `_AsyncBaseClient` のキャッシュ・ログ・イベント・singleflight を再利用し、コマンドごとの違い（引数、ログイン確認、出力の読み取り）は `_Command` のサブクラスに置いて、クラス属性 `cli` で宣言する（`_make_async()` が写す）。クラスは公開しない。新しい公開名は増やさない。
+  - モデル名は `--model=` にそのまま渡す。`default` のときだけ付けない（デフォルトモデルをライブラリは持たない）。
+  - 安全: 空の一時フォルダで動かし、ツールと個人の設定を外す（`agy` は拒否設定だけ）。API の料金につながる環境変数（`API_VARIABLES`）は渡さない。`claude` / `codex` は呼び出しごとにログインの種類を調べ、サブスクでなければ中止する。これらの制限を緩める変更はしない。コマンドのオプションを変えるときは、実際のコマンドで動作を確かめる。
+  - `max_tokens` / `temperature` とリトライ・接続設定は無視する。`api_key` / `base_url` / `headers` / `transport`、`extra`（`schema=` / `tools=` を含む）、テキスト以外の content、`tool` ロール、生レイヤーは `unsupported_option`。`models()` / `embed()` / `transcribe()` は宣言属性により従来のコードで拒否する。
+  - 履歴は JSON にして 1 つのプロンプトで送る。ストリームは完成した答えを 1 チャンクで返し、キャッシュとログでは `chat()` と同じ扱い。
+  - `timeout` は呼び出し全体（ログイン確認を含む）の期限。期限切れ、キャンセル、Ctrl-C ではプロセスグループごと終了させる。非同期はワーカースレッドで待つ。リトライはしない。HTTP のイベントは出さない。
 - プロバイダーの追加 `register_provider()`（#141）: 組み込みも含め、すべてのプロバイダーは内部モジュール `_providers.py` のレジストリ（名前 → 同期・非同期クラスの組、別名、ロック）から引く。`llm.py` に固定の辞書は無い（`_PROVIDER_PAIRS` / `_PROVIDERS` / `_ASYNC_PROVIDERS` はレジストリを読むだけの読み取り専用ビューで、旧名を残している）。公開名は `register_provider()` だけ（`__init__.py` から公開）。登録はプロセス全体に効くので、起動時に呼ぶ。戻り値は `None`。一覧・削除の公開 API は作らない。
   - 引数（キーワード専用、`name` のみ位置引数）: `base_url`（必須）、`api_format`（`"openai"`（既定）/ `"anthropic"`）、`api_key_env`（文字列または文字列の列。先頭が優先、残りは `api_key_env_fallbacks`）、`base_url_env`、`api_key_default`、`api_key_required`（既定 True。False ならキーなしでも生成できる）、`auth_header` / `auth_scheme`（既定は `openai` が `Authorization` / `Bearer`、`anthropic` が `x-api-key` / スキームなし。スキームが空文字ならキーだけを値にする。キーが空ならヘッダーを付けない）、`headers`（固定ヘッダー。呼び出し側の `headers=` が上書きする。認証ヘッダーは固定ヘッダーより優先）、`max_tokens_field`（既定 `max_tokens`）と `stream_include_usage`（既定 False）（どちらも `openai` 形式だけ。`anthropic` 形式で指定すると `invalid_provider`）、`models`（既定 True。False なら `models()` は `unsupported_models`）、`aliases`（`claude` と同じ仕組み）、`replace`（既定 False）。
   - 宣言で済むのは、URL・環境変数・キー要否・認証ヘッダー・`max_tokens` の名前・usage・固定ヘッダーだけが違う OpenAI 互換と Anthropic 互換。独自のボディ形式・SSE・応答パースを持つ API は `api_format` の列挙を増やして組み込みとして足す。利用者がクラス・パーサー関数を渡す仕組みは作らない。入れない認証: クエリパラメータのキー、署名（SigV4 等）、OAuth の更新。
@@ -595,6 +610,9 @@ LLMError                      # 基底
   | `unsupported_models` | `LLMConfigError`（`models()` に対応しないプロバイダー） |
   | `invalid_media` | `LLMConfigError`（`images=` の指定の誤り、画像の種類を判定できない、ファイルを読めない。`transcribe()` の音声・`extra` の誤りも同じ） |
   | `unsupported_modality` | `LLMConfigError`（`transcribe()` を OpenAI 以外で、または `embed()` を Anthropic 形式のプロバイダーで呼んだ） |
+  | `unsupported_option` | `LLMConfigError`（サブスク用のプロバイダーが対応しない引数・メッセージ・生レイヤー） |
+  | `cli_not_found` / `cli_not_logged_in` / `cli_not_subscription` / `cli_login_unknown` | `LLMConfigError`（公式コマンドがない、ログインしていない、サブスクのログインでない、状態を読めない） |
+  | `cli_error` | `LLMError`（公式コマンドがエラーになった） |
   | `invalid_json_response` | `LLMError` |
   | `response_too_large` | `LLMError`（レスポンス本体、SSE の 1 行または 1 イベントがサイズ上限を超えた） |
 

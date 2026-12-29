@@ -39,6 +39,8 @@ Set the API key via an environment variable (`OPENAI_API_KEY` for OpenAI). The m
 
 An OpenAI-compatible or Anthropic-compatible service that is not built in can be added with `register_provider()` ([Adding a provider](https://github.com/kujirahand/llm-ai-api-python/blob/main/docs/providers.md)).
 
+With a Claude, ChatGPT, or Google subscription, you can also use it without an API key (for example `llm("claude-code:haiku")`). It calls the services through their official commands ([Using your subscription](https://github.com/kujirahand/llm-ai-api-python/blob/main/docs/subscription.md)).
+
 For step-by-step setup, see the [Tutorial](https://github.com/kujirahand/llm-ai-api-python/blob/main/docs/tutorial.md).
 
 ## Usage

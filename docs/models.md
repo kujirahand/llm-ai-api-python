@@ -17,6 +17,9 @@ Pass the model to `llm()` as `"<provider>:<model>"`. Set the API key via an envi
 | `lmstudio` | `lmstudio:<model>` | `LMSTUDIO_API_KEY` (only when authentication is on) |
 | `ollama` | `ollama:<model>` | `OLLAMA_API_KEY` (only when authentication is on) |
 | `strata` | `strata:<model>` | `STRATA_API_KEY` (only when authentication is on) |
+| `claude-code` | `claude-code:haiku` | None ([Using your subscription](subscription.md)) |
+| `codex` | `codex:default` | None ([Using your subscription](subscription.md)) |
+| `agy` | `agy:default` | None ([Using your subscription](subscription.md)) |
 
 - How to get each provider's key is summarized in [Getting an API key](api-keys.md)
 - Local LLMs are reached at `http://localhost:1234/v1` (LM Studio), `http://localhost:11434/v1` (Ollama), and `http://127.0.0.1:47831/v1` (Strata). For settings and LAN access, see [LM Studio](local_llm-lmstudio.md), [Ollama](local_llm-ollama.md), and [Strata](local_llm-strata.md)
