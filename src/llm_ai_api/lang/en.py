@@ -40,6 +40,14 @@ MESSAGES = {
     "provider_exists": "Provider name {name!r} is already taken. Built-in names and aliases can never be replaced; pass replace=True to replace a provider you registered yourself.",
     "missing_api_key_no_env": "No API key found for {provider}. Pass api_key=....",
     "cache_dir_not_set": "Set cache_dir=... or the LLM_AI_API_CACHE_DIR environment variable to choose the cache directory.",
+    # Commands (claude-code / codex / agy)
+    "cli_not_found": "The `{command}` command was not found. Install it, and check that it is on PATH.",
+    "cli_not_logged_in": "`{command}` is not logged in. Run `{login}`.",
+    "cli_not_subscription": "Stopped because `{command}` is not logged in with a subscription account, so API charges could apply. Run `{login}`.",
+    "cli_login_unknown": "Could not read the login status of `{command}`. Update the command, or run `{login}`.",
+    "cli_timeout": "`{command}` did not finish in time. Try a larger timeout=.",
+    "cli_error": "`{command}` failed: {detail}",
+    "unsupported_option": "{provider} runs a command and does not support {what}. Use an API provider for this.",
     # 通信
     "timeout": "The request timed out. Try a larger timeout=, or check your network.",
     "connection_error": "Could not connect to the API: {detail}",

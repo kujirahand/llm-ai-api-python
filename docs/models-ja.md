@@ -17,6 +17,9 @@ English: [models.md](models.md)
 | `lmstudio` | `lmstudio:<モデル名>` | `LMSTUDIO_API_KEY`（認証が必要な構成のみ） |
 | `ollama` | `ollama:<モデル名>` | `OLLAMA_API_KEY`（認証が必要な構成のみ） |
 | `strata` | `strata:<モデル名>` | `STRATA_API_KEY`（認証が必要な構成のみ） |
+| `claude-code` | `claude-code:haiku` | 不要（[サブスクの範囲で使う](subscription-ja.md)） |
+| `codex` | `codex:default` | 不要（[サブスクの範囲で使う](subscription-ja.md)） |
+| `agy` | `agy:default` | 不要（[サブスクの範囲で使う](subscription-ja.md)） |
 
 - API キーの取得方法は、[API キーの取得方法](api-keys-ja.md) にプロバイダーごとにまとめています
 - ローカル LLM の接続先は、`lmstudio` が `http://localhost:1234/v1`、`ollama` が `http://localhost:11434/v1`、`strata` が `http://127.0.0.1:47831/v1` です。設定と LAN 越しの接続は各ページを参照してください（[LM Studio](local_llm-lmstudio-ja.md) / [Ollama](local_llm-ollama-ja.md) / [Strata](local_llm-strata-ja.md)）

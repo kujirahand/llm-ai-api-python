@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, Iterator, Mapping, Optional, Sequence, Tuple, Type, Union
 
 from ._async_clients import _AsyncAnthropicClient, _AsyncOpenAICompatClient
+from ._cli import AgyClient, ClaudeCodeClient, CLIClient, CodexClient, _AsyncCLIClient
 from .anthropic import AnthropicClient
 from .errors import LLMConfigError
 from .google import GoogleClient
@@ -56,6 +57,7 @@ _DECLARED = (
     "rules_provider",
     "max_tokens_field",
     "stream_include_usage",
+    "cli",
 )
 
 
@@ -72,7 +74,12 @@ class ProviderEntry:
 
 def _make_async(sync_cls: Type[Any]) -> Type[Any]:
     """Build the internal async client class for `sync_cls` from its declared attributes."""
-    base = _AsyncAnthropicClient if sync_cls.api_format == "anthropic" else _AsyncOpenAICompatClient
+    if issubclass(sync_cls, CLIClient):
+        base: Type[Any] = _AsyncCLIClient
+    elif sync_cls.api_format == "anthropic":
+        base = _AsyncAnthropicClient
+    else:
+        base = _AsyncOpenAICompatClient
     namespace: Dict[str, Any] = {
         name: getattr(sync_cls, name) for name in _DECLARED if hasattr(sync_cls, name)
     }
@@ -353,6 +360,9 @@ def _register_builtins() -> None:
         LMStudioClient,
         OllamaClient,
         StrataClient,
+        ClaudeCodeClient,
+        CodexClient,
+        AgyClient,
     ):
         _register_builtin(cls)
     _register_builtin(AnthropicClient, aliases=("claude",))

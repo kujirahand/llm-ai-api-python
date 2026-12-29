@@ -39,6 +39,8 @@ API キーは環境変数（OpenAI なら `OPENAI_API_KEY`）で渡します。�
 
 組み込みにない OpenAI 互換・Anthropic 互換のサービスは、`register_provider()` で追加できます（[プロバイダーを追加する](docs/providers-ja.md)）。
 
+Claude、ChatGPT、Google のサブスクを契約していれば、API キーなしでも使えます（例: `llm("claude-code:haiku")`）。各社の公式コマンドを通して呼び出します（[サブスクの範囲で使う](docs/subscription-ja.md)）。
+
 最初から順に試す手順は[チュートリアル](docs/tutorial-ja.md)を参照してください。
 
 ## 使い方

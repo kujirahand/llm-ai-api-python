@@ -830,7 +830,8 @@ class BuiltinMigrationTest(RegistryTestCase):
         names = {n for n in provider_names() if lookup(n).builtin}
         self.assertEqual(
             names,
-            {"openai", "openrouter", "grok", "muse", "google", "lmstudio", "ollama", "strata", "anthropic", "claude"},
+            {"openai", "openrouter", "grok", "muse", "google", "lmstudio", "ollama", "strata", "anthropic", "claude",
+             "claude-code", "codex", "agy"},
         )
         self.assertIs(lookup("claude"), lookup("anthropic"))
 

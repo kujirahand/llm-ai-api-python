@@ -40,6 +40,14 @@ MESSAGES = {
     "provider_exists": "プロバイダー名 {name!r} はすでに使われています。組み込みの名前・別名は置き換えられません。自分で登録したものを置き換えるときは replace=True を指定してください。",
     "missing_api_key_no_env": "{provider} の API キーが見つかりません。api_key=... を渡してください。",
     "cache_dir_not_set": "cache_dir=... か環境変数 LLM_AI_API_CACHE_DIR で、キャッシュのディレクトリを指定してください。",
+    # コマンド（claude-code / codex / agy）
+    "cli_not_found": "`{command}` コマンドが見つかりません。インストールして、PATH が通っているか確認してください。",
+    "cli_not_logged_in": "`{command}` にログインしていません。`{login}` を実行してください。",
+    "cli_not_subscription": "`{command}` がサブスクのアカウントでログインしていないため、API の料金がかからないように中止しました。`{login}` を実行してください。",
+    "cli_login_unknown": "`{command}` のログイン状態を確認できませんでした。コマンドを更新するか、`{login}` を実行してください。",
+    "cli_timeout": "`{command}` が時間内に終わりませんでした。timeout= を大きくしてみてください。",
+    "cli_error": "`{command}` がエラーになりました: {detail}",
+    "unsupported_option": "{provider} はコマンドを呼び出すため、{what} に対応していません。API のプロバイダーを使ってください。",
     # 通信
     "timeout": "リクエストがタイムアウトしました。timeout= を大きくするか、ネットワークを確認してください。",
     "connection_error": "API に接続できませんでした: {detail}",
