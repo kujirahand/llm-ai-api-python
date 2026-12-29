@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.6
 
 - Add the providers `claude-code`, `codex`, and `agy`, which use a Claude, ChatGPT, or Google subscription through the official commands instead of an API key, for example `llm("claude-code:haiku")`. `ask()` / `chat()`, the stream methods (the answer arrives in one piece), async, the cache, and the log work; options the commands do not have raise `LLMConfigError` with `code="unsupported_option"`. These three names can no longer be used with `register_provider()` (#162).
 
